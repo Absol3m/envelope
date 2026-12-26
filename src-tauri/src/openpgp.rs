@@ -3,7 +3,7 @@
 //! message, choisir les clés et rendre un verdict. Le contenu déchiffré n'est **jamais** écrit en base ni indexé : il
 //! vit le temps de l'affichage.
 
-use mail_parser::{MessageParser, MimeHeaders};
+use mail_parser::MessageParser;
 use pgp::composed::{
     CleartextSignedMessage, Deserializable, DetachedSignature, Message, MessageBuilder,
     SignedPublicKey, SignedSecretKey,
@@ -74,22 +74,17 @@ pub fn shape(raw: &[u8]) -> Option<Shape> {
     let subtype = ct.subtype().unwrap_or("").to_ascii_lowercase();
     let protocol = ct.attribute("protocol").unwrap_or("").to_ascii_lowercase();
     if ct.ctype().eq_ignore_ascii_case("multipart") {
-        let kids = root.sub_parts()?;
+        let kids: Vec<_> = root.children().collect();
         if subtype == "signed" && protocol == "application/pgp-signature" && kids.len() >= 2 {
-            let first = msg.part(kids[0])?;
-            let sig = msg.part(kids[1])?;
-            let start = first.raw_header_offset() as usize;
-            let end = first.raw_end_offset() as usize;
-            let content = raw.get(start..end)?;
+            let content = kids[0].raw();
             return Some(Shape::Signed {
                 content: crate::mail::mime_util::crlf(content),
-                signature: sig.contents().to_vec(),
+                signature: kids[1].decoded().into_owned(),
             });
         }
         if subtype == "encrypted" && protocol == "application/pgp-encrypted" && kids.len() >= 2 {
-            let data = msg.part(kids[1])?.contents();
             return Some(Shape::Encrypted {
-                armored: data.to_vec(),
+                armored: kids[1].decoded().into_owned(),
                 mime: true,
             });
         }

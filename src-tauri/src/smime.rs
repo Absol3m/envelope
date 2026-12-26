@@ -13,7 +13,7 @@ use cms::enveloped_data::{EnvelopedData, RecipientIdentifier, RecipientInfo};
 use cms::signed_data::{SignedData, SignerIdentifier};
 use der::asn1::{GeneralizedTime, Ia5String, ObjectIdentifier, OctetString, UtcTime};
 use der::{Decode, Encode};
-use mail_parser::{MessageParser, MimeHeaders};
+use mail_parser::MessageParser;
 use rustls::pki_types::{CertificateDer, SignatureVerificationAlgorithm, TrustAnchor, UnixTime};
 use serde::Serialize;
 use sha2::{Digest, Sha256, Sha384, Sha512};
@@ -117,7 +117,7 @@ pub fn shape(raw: &[u8]) -> Option<Shape> {
     let subtype = ct.subtype().unwrap_or("").to_ascii_lowercase();
     if ct.ctype().eq_ignore_ascii_case("multipart") {
         let protocol = ct.attribute("protocol").unwrap_or("").to_ascii_lowercase();
-        let kids = root.sub_parts()?;
+        let kids: Vec<_> = root.children().collect();
         let pkcs7 = matches!(
             protocol.as_str(),
             "application/pkcs7-signature" | "application/x-pkcs7-signature"
@@ -125,19 +125,16 @@ pub fn shape(raw: &[u8]) -> Option<Shape> {
         if subtype != "signed" || !pkcs7 || kids.len() < 2 {
             return None;
         }
-        let first = msg.part(kids[0])?;
-        let sig = msg.part(kids[1])?;
-        let content =
-            raw.get(first.raw_header_offset() as usize..first.raw_end_offset() as usize)?;
         return Some(Shape::Signed {
-            content: crate::mail::mime_util::crlf(content),
-            signature: sig.contents().to_vec(),
+            content: crate::mail::mime_util::crlf(kids[0].raw()),
+            signature: kids[1].decoded().into_owned(),
         });
     }
     if !ct.ctype().eq_ignore_ascii_case("application") || !is_pkcs7(&subtype) {
         return None;
     }
-    let der = root.contents();
+    let der = root.decoded();
+    let der = der.as_ref();
     if der.len() > MAX_CMS {
         return None;
     }
@@ -184,7 +181,7 @@ impl Envelope {
             .as_ref()
             .and_then(|m| m.from())
             .map(|a| {
-                a.iter()
+                a.mailboxes()
                     .filter_map(|x| x.address())
                     .map(str::to_lowercase)
                     .collect()

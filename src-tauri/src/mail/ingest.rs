@@ -9,7 +9,7 @@ use std::path::Path;
 use chrono::{DateTime, SecondsFormat, Utc};
 use envelope_core::addr::{self, Addr};
 use envelope_core::kinds::AuthFail;
-use mail_parser::{Address, HeaderValue, MessageParser, MimeHeaders};
+use mail_parser::{AddressList, MessageParser, TextList};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 use crate::error::{AppError, Result};
@@ -57,10 +57,10 @@ pub struct ParsedMessage {
     pub auth_fail: Option<AuthFail>,
 }
 
-fn addrs(a: Option<&Address<'_>>) -> String {
+fn addrs(a: Option<AddressList<'_>>) -> String {
     let list: Vec<Addr> = a
         .map(|a| {
-            a.iter()
+            a.mailboxes()
                 .filter_map(|x| {
                     x.address().map(|ad| Addr {
                         name: x.name().map(str::to_string),
@@ -73,12 +73,15 @@ fn addrs(a: Option<&Address<'_>>) -> String {
     addr::encode(&list)
 }
 
-fn header_ids(v: &HeaderValue<'_>) -> Vec<String> {
-    match v {
-        HeaderValue::Text(t) => vec![t.to_string()],
-        HeaderValue::TextList(l) => l.iter().map(|s| s.to_string()).collect(),
-        _ => vec![],
-    }
+fn header_ids(v: Option<TextList<'_>>) -> Vec<String> {
+    v.map(|l| l.iter().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// Valeur brute (non dépliée, rognée) de la dernière occurrence de l'en-tête `name`.
+fn raw_header(msg: &mail_parser::Message<'_>, name: &str) -> Option<String> {
+    let h = msg.headers().get(name)?;
+    Some(String::from_utf8_lossy(h.raw_value()).trim().to_string())
 }
 
 fn snippet(text: &str) -> String {
@@ -103,7 +106,7 @@ fn iso(ts: i64) -> String {
 /// puis on remet les balises qu'il a retirées. Jamais de titre vide.
 pub fn normalize_subject(s: &str) -> String {
     let s = s.trim();
-    let base = mail_parser::parsers::fields::thread::thread_name(s);
+    let base = mail_parser::thread_name(s);
     if base.is_empty() {
         return s.to_string();
     }
@@ -156,9 +159,10 @@ pub fn parse_with(
     // Première occurrence = celle de notre serveur de réception (chaque relais ajoute la sienne en tête) ;
     // `header_raw` renverrait la dernière, forgeable par l'expéditeur.
     let auth_fail = msg
-        .headers_raw()
-        .find(|(name, _)| name.eq_ignore_ascii_case("Authentication-Results"))
-        .and_then(|(_, value)| authres::failure(value));
+        .headers()
+        .all("Authentication-Results")
+        .next()
+        .and_then(|h| authres::failure(String::from_utf8_lossy(h.raw_value()).trim()));
     let body_text = msg.body_text(0).map(|c| c.into_owned());
     let body_html = msg.body_html(0).map(|c| c.into_owned());
     let ts = msg
@@ -174,7 +178,7 @@ pub fn parse_with(
                 .content_type()
                 .map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or("octet-stream")))
                 .unwrap_or_else(|| "application/octet-stream".into());
-            let size = p.contents().len();
+            let size = p.decoded_len();
             let content_id = p
                 .content_id()
                 .map(|c| c.trim_matches(|ch| ch == '<' || ch == '>').to_string());
@@ -189,7 +193,7 @@ pub fn parse_with(
                     .is_some_and(|d| d.ctype().eq_ignore_ascii_case("inline")),
                 size,
                 data: if keep_attachments && eager {
-                    p.contents().to_vec()
+                    p.decoded().into_owned()
                 } else {
                     Vec::new()
                 },
@@ -212,13 +216,11 @@ pub fn parse_with(
         body_text,
         body_html,
         attachments,
-        unsubscribe: msg
-            .header_raw("List-Unsubscribe")
-            .and_then(|l| unsubscribe::parse(l, msg.header_raw("List-Unsubscribe-Post"))),
+        unsubscribe: raw_header(&msg, "List-Unsubscribe").and_then(|l| {
+            unsubscribe::parse(&l, raw_header(&msg, "List-Unsubscribe-Post").as_deref())
+        }),
         auth_fail,
-        draft_id: msg
-            .header_raw(super::smtp::DRAFT_ID_HEADER)
-            .map(|v| v.trim().to_string())
+        draft_id: raw_header(&msg, super::smtp::DRAFT_ID_HEADER)
             .filter(|v| !v.is_empty() && v.len() <= super::smtp::MAX_DRAFT_ID),
     })
 }
@@ -600,7 +602,7 @@ fn extract_attachment(raw: &[u8], rank: usize) -> Result<Vec<u8>> {
             "attachment missing from the message"
         ))
     })?;
-    Ok(part.contents().to_vec())
+    Ok(part.decoded().into_owned())
 }
 
 /// Extrait une pièce jointe du message brut (historique rapatrié sans copie disque) et retourne
