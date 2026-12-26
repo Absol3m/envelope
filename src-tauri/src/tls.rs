@@ -15,7 +15,7 @@ use crate::error::{AppError, Result};
 
 /// Installe le fournisseur cryptographique de rustls (un seul par processus ; sans effet s'il est déjà installé).
 /// `ring` est déclaré obsolète par rustls 0.23.48 faute d'échange de clés post-quantique ; migrer vers aws-lc-rs touche
-/// IMAP, SMTP et HTTPS sur les trois systèmes (compilation C) : suivi dans une issue, d'ici là l'avertissement n'est
+/// IMAP, SMTP et HTTPS sur les trois systèmes (compilation C) : suivi dans #145, d'ici là l'avertissement n'est
 /// levé qu'ici.
 #[allow(deprecated)]
 fn ring_provider() -> CryptoProvider {
