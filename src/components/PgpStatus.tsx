@@ -55,7 +55,7 @@ export function Row({ tone, children }: { tone: keyof typeof TONES; children: Re
   );
 }
 
-function PassphraseForm({ busy, wrong, onSubmit }: { busy: boolean; wrong: boolean; onSubmit(passphrase: string): void }) {
+export function PassphraseForm({ busy, wrong, onSubmit }: { busy: boolean; wrong: boolean; onSubmit(passphrase: string): void }) {
   const [value, setValue] = useState("");
   return (
     <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (value) onSubmit(value); }}>

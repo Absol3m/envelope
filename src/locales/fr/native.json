@@ -8,5 +8,7 @@
   "mboxFilter": "Boîte mbox",
   "saveFolderTitle": "Choisir un dossier pour les pièces jointes",
   "pgpPickTitle": "Choisir un fichier de clé OpenPGP",
-  "pgpFilter": "Clé OpenPGP"
+  "pgpFilter": "Clé OpenPGP",
+  "smimePickTitle": "Choisir un fichier de certificat (PKCS#12)",
+  "smimeFilter": "Certificat (PKCS#12)"
 }

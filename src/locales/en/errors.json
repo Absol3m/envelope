@@ -187,6 +187,12 @@
       "seal_failed": "Couldn't sign or encrypt the message",
       "no_signing_key": "No OpenPGP key is set for {{address}}: choose one in Settings",
       "no_recipient_key": "No accepted OpenPGP key for {{address}}"
+    },
+    "smime": {
+      "invalid_p12": "This is not a readable PKCS#12 file",
+      "bad_password": "Wrong password for this file",
+      "unsupported_key": "Only RSA certificates are supported for now",
+      "interrupted": "S/MIME operation interrupted: {{detail}}"
     }
   },
   "load": "Couldn't load",

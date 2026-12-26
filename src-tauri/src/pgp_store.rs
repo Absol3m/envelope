@@ -60,7 +60,7 @@ pub fn forget_passphrases() {
     }
 }
 
-fn cached_passphrase(fp: &str) -> Option<String> {
+pub(crate) fn cached_passphrase(fp: &str) -> Option<String> {
     let mut c = passphrases().lock().ok()?;
     match c.get(fp) {
         Some((p, until)) if *until > crate::clock::now() => Some(p.clone()),
@@ -108,7 +108,7 @@ pub async fn import_key(pool: &SqlitePool, data: &[u8]) -> Result<PgpKeyInfo> {
         let armored_secret = s
             .to_armored_string(Default::default())
             .map_err(|_| invalid_key())?;
-        secrets::store_pgp_secret(&fp, armored_secret).await?;
+        secrets::store_key_secret(secrets::KeyKind::Pgp, &fp, armored_secret).await?;
     }
     // Importer la partie publique d'une clé dont on a déjà la privée ne retire pas la privée.
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -128,7 +128,7 @@ pub async fn import_key(pool: &SqlitePool, data: &[u8]) -> Result<PgpKeyInfo> {
 }
 
 pub async fn delete_key(pool: &SqlitePool, fingerprint: &str) -> Result<()> {
-    secrets::delete_pgp_secret(fingerprint).await?;
+    secrets::delete_key_secret(secrets::KeyKind::Pgp, fingerprint).await?;
     sqlx::query("DELETE FROM pgp_keys WHERE fingerprint = ?")
         .bind(fingerprint)
         .execute(pool)
@@ -148,7 +148,7 @@ async fn secret_fingerprints(pool: &SqlitePool) -> Result<Vec<String>> {
 /// Supprime toutes les clés privées (réinitialisation de l'application) : trousseau et annuaire.
 pub async fn delete_all_secrets(pool: &SqlitePool) -> Result<()> {
     for fp in secret_fingerprints(pool).await? {
-        secrets::delete_pgp_secret(&fp).await?;
+        secrets::delete_key_secret(secrets::KeyKind::Pgp, &fp).await?;
     }
     sqlx::query("DELETE FROM pgp_keys WHERE has_secret = 1")
         .execute(pool)
@@ -332,7 +332,7 @@ async fn public_keys(pool: &SqlitePool) -> Result<Vec<PublicKey>> {
 
 /// Clé privée d'une empreinte, avec la phrase secrète connue (saisie à l'instant, sinon gardée en mémoire).
 pub async fn secret_key(fingerprint: &str, typed: Option<&str>) -> Result<Option<SecretKey>> {
-    let Some(armored) = secrets::load_pgp_secret(fingerprint).await? else {
+    let Some(armored) = secrets::load_key_secret(secrets::KeyKind::Pgp, fingerprint).await? else {
         return Ok(None);
     };
     if armored.len() > MAX_ARMORED {

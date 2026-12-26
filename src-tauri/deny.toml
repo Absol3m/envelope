@@ -20,12 +20,6 @@ ignore = [
   # L'application n'ouvre que sa propre base ; le serveur MCP (lecture seule) ouvre celle qu'on lui désigne : ne lui
   # désigner qu'une base de confiance. Levée : sqlx doit passer à libsqlite3-sys >= 0.39 (sqlx-sqlite 0.9.0 exige 0.30).
   { id = "RUSTSEC-2026-0459", reason = "base ouverte seulement si elle est à nous ; en attente de sqlx (libsqlite3-sys >= 0.39)" },
-  # OpenPGP (rpgp 0.21.1, dernière version, y compris sur sa branche main) fige rsa 0.9 et la pile RustCrypto 0.13
-  # (crypto-bigint 0.5). Les correctifs existent (rsa >= 0.10, crypto-bigint >= 0.7.6) mais rpgp ne les utilise pas encore.
-  # Exposition : opérations privées faites en local, à la demande de l'utilisateur, sans que durée ni réponse ne repartent
-  # vers l'expéditeur : pas d'oracle de mesure à distance. Levée : rpgp doit passer à rsa >= 0.10 et crypto-bigint >= 0.7.6.
-  { id = "RUSTSEC-2023-0071", reason = "Marvin (rsa 0.9) : déchiffrement local, aucun oracle de temps distant ; en attente de rpgp (rsa >= 0.10)" },
-  { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 via rpgp : opérations locales ; en attente de rpgp (crypto-bigint >= 0.7.6)" },
   # chrono : non maintenu, aucune version corrigée ; informationnel (pas une faille). Levée : migration vers time ou jiff (#119).
   { id = "RUSTSEC-2026-0543", reason = "chrono non maintenu sans correctif ; migration vers time/jiff suivie dans #119" },
 ]

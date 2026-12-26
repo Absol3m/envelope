@@ -190,5 +190,22 @@
     "signingHint": "La clé qui signe les messages envoyés depuis chaque adresse. Un message n'est signé que si vous activez la signature en le rédigeant.",
     "signingFor": "Clé de signature pour {{email}}",
     "noSigning": "Aucune clé de signature"
+  },
+  "smime": {
+    "title": "Certificats S/MIME",
+    "hint": "Importe ton certificat et ta clé privée (fichier .p12 ou .pfx) pour lire les messages chiffrés. La clé est gardée dans le trousseau du système, jamais en base ; les messages déchiffrés ne sont jamais enregistrés ni indexés.",
+    "empty": "Aucun certificat pour l'instant.",
+    "validity": "Valide du {{from}} au {{to}}",
+    "protected": "Mot de passe demandé",
+    "keychain": "Trousseau",
+    "delete": "Supprimer",
+    "deleteConfirm": "Supprimer ce certificat et sa clé privée de cet ordinateur ?",
+    "deleted": "Certificat supprimé.",
+    "deleteFailed": "Impossible de supprimer le certificat : {{error}}",
+    "password": "Mot de passe du fichier",
+    "protect": "Garder la clé verrouillée par ce mot de passe : le demander quand j'ouvre un message chiffré (recommandé)",
+    "import": "Importer un fichier de certificat…",
+    "imported": "Certificat importé : {{name}}",
+    "importFailed": "Impossible d'importer le certificat : {{error}}"
   }
 }

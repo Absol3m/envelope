@@ -44,6 +44,9 @@ export function listDate(iso: string, now = new Date()): string {
 export const fullDate = (iso: string) => full().format(new Date(iso));
 
 /** Intitulé de groupe dans la liste : Aujourd'hui, Hier, 7 derniers jours, puis par mois. */
+/** Date calendaire courte et absolue (« 12 mars 26 »), jamais « hier » : pour une échéance, une validité. */
+export const formatDay = (d: Date) => dayMonthYear().format(d).replace(".", "");
+
 export function groupLabel(iso: string, now = new Date()): string {
   const d = new Date(iso);
   const days = Math.round((startOfDay(now) - startOfDay(d)) / DAY);

@@ -9,6 +9,7 @@
 
 use cms::cert::CertificateChoices;
 use cms::content_info::ContentInfo;
+use cms::enveloped_data::{EnvelopedData, RecipientIdentifier, RecipientInfo};
 use cms::signed_data::{SignedData, SignerIdentifier};
 use der::asn1::{GeneralizedTime, Ia5String, ObjectIdentifier, OctetString, UtcTime};
 use der::{Decode, Encode};
@@ -18,8 +19,10 @@ use serde::Serialize;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use webpki::{EndEntityCert, KeyUsage};
 use x509_cert::ext::pkix::name::GeneralName;
-use x509_cert::ext::pkix::SubjectAltName;
+use x509_cert::ext::pkix::{SubjectAltName, SubjectKeyIdentifier};
 use x509_cert::Certificate;
+
+use crate::openpgp::DecryptError;
 
 /// Taille maximale d'une structure CMS lue : borne contre un message forgé.
 const MAX_CMS: usize = 32 * 1024 * 1024;
@@ -31,6 +34,13 @@ const ENVELOPED_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.1
 const ATTR_MESSAGE_DIGEST: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.4");
 const ATTR_SIGNING_TIME: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.5");
 const ATTR_EMAIL: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.1");
+const SKI: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.14");
+/// AES-128, AES-192, AES-256 en mode CBC.
+const AES_CBC: [ObjectIdentifier; 3] = [
+    ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.1.2"),
+    ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.1.22"),
+    ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.1.42"),
+];
 const SAN: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.17");
 /// Usage `emailProtection` (1.3.6.1.5.5.7.3.4) : contenu DER de l'OID, tel que webpki l'attend.
 const EMAIL_PROTECTION: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.4");
@@ -89,8 +99,8 @@ pub enum Shape {
     },
     /// `application/pkcs7-mime` signé : le contenu est dans la structure CMS.
     Opaque { cms: Vec<u8> },
-    /// `application/pkcs7-mime` chiffré (enveloped-data) : pas encore pris en charge.
-    Encrypted,
+    /// `application/pkcs7-mime` chiffré (enveloped-data).
+    Encrypted { cms: Vec<u8> },
 }
 
 type Alg = &'static dyn SignatureVerificationAlgorithm;
@@ -136,7 +146,7 @@ pub fn shape(raw: &[u8]) -> Option<Shape> {
     if info.content_type == SIGNED_DATA {
         Some(Shape::Opaque { cms: der.to_vec() })
     } else if info.content_type == ENVELOPED_DATA {
-        Some(Shape::Encrypted)
+        Some(Shape::Encrypted { cms: der.to_vec() })
     } else {
         None
     }
@@ -393,7 +403,7 @@ fn signing_time(si: &cms::signed_data::SignerInfo) -> Option<i64> {
 }
 
 /// Adresses du certificat (SAN `rfc822Name`, puis attribut `emailAddress` du sujet), en minuscules.
-fn cert_emails(cert: &Certificate) -> Vec<String> {
+pub(crate) fn cert_emails(cert: &Certificate) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for ext in cert.tbs_certificate.extensions.iter().flatten() {
         if ext.extn_id != SAN {
@@ -422,36 +432,177 @@ fn cert_emails(cert: &Certificate) -> Vec<String> {
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct SmimeInspection {
-    /// Message chiffré : pas encore pris en charge, on ne peut pas l'ouvrir.
     pub encrypted: bool,
+    /// Pourquoi le contenu chiffré n'est pas affiché.
+    pub error: Option<DecryptError>,
     pub signature: Option<SmimeSignature>,
-    /// Contenu d'une signature opaque : à afficher à la place du corps stocké.
+    /// Contenu déchiffré, ou d'une signature opaque : à afficher à la place du corps stocké.
     pub body_text: Option<String>,
     pub body_html: Option<String>,
 }
 
-/// Analyse un message brut. `None` : pas de S/MIME.
-/// `roots` n'est appelé que pour une signature : on ne charge pas les autorités du système pour un message ordinaire.
-pub fn analyse<A: AsRef<[TrustAnchor<'static>]>>(
-    raw: &[u8],
+/// Clé privée RSA à nous, avec le certificat qui la désigne dans une enveloppe CMS.
+pub struct OwnKey {
+    pub cert: Certificate,
+    /// `None` : clé verrouillée (mot de passe manquant ou faux).
+    pub secret: Option<rsa::PrivateKey>,
+}
+
+fn subject_key_id(cert: &Certificate) -> Option<Vec<u8>> {
+    let ext = cert
+        .tbs_certificate
+        .extensions
+        .iter()
+        .flatten()
+        .find(|e| e.extn_id == SKI)?;
+    SubjectKeyIdentifier::from_der(ext.extn_value.as_bytes())
+        .ok()
+        .map(|k| k.0.as_bytes().to_vec())
+}
+
+/// Ce certificat est-il celui que désigne cet identifiant de destinataire ?
+pub fn is_recipient(cert: &Certificate, rid: &RecipientIdentifier) -> bool {
+    match rid {
+        RecipientIdentifier::IssuerAndSerialNumber(i) => {
+            cert.tbs_certificate.issuer == i.issuer
+                && cert.tbs_certificate.serial_number == i.serial_number
+        }
+        RecipientIdentifier::SubjectKeyIdentifier(k) => {
+            subject_key_id(cert).is_some_and(|ski| ski == k.0.as_bytes())
+        }
+    }
+}
+
+/// Destinataires (à clé RSA) d'une enveloppe CMS : de quoi choisir nos clés **avant** de toucher au trousseau.
+pub fn recipients(cms_der: &[u8]) -> Vec<RecipientIdentifier> {
+    let Ok(info) = ContentInfo::from_der(cms_der) else {
+        return Vec::new();
+    };
+    let Ok(env) = info.content.decode_as::<EnvelopedData>() else {
+        return Vec::new();
+    };
+    env.recip_infos
+        .0
+        .iter()
+        .filter_map(|ri| match ri {
+            RecipientInfo::Ktri(k) => Some(k.rid.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Déchiffre `data` en place (AES-CBC, bourrage PKCS#7) et rend la longueur du clair.
+fn cbc_in_place<C>(cek: &[u8], iv: &[u8], buf: &mut [u8]) -> Option<usize>
+where
+    C: cbc::cipher::BlockCipherDecrypt + cbc::cipher::KeyInit,
+{
+    use cbc::cipher::{block_padding::Pkcs7, BlockModeDecrypt, KeyIvInit};
+    Some(
+        cbc::Decryptor::<C>::new_from_slices(cek, iv)
+            .ok()?
+            .decrypt_padded::<Pkcs7>(buf)
+            .ok()?
+            .len(),
+    )
+}
+
+fn open_cbc(cek: &[u8], iv: &[u8], data: &[u8]) -> Option<Vec<u8>> {
+    use aes::{Aes128, Aes192, Aes256};
+    let mut buf = data.to_vec();
+    let len = match cek.len() {
+        16 => cbc_in_place::<Aes128>(cek, iv, &mut buf)?,
+        24 => cbc_in_place::<Aes192>(cek, iv, &mut buf)?,
+        32 => cbc_in_place::<Aes256>(cek, iv, &mut buf)?,
+        _ => return None,
+    };
+    buf.truncate(len);
+    Some(buf)
+}
+
+/// Déchiffre une enveloppe CMS (enveloped-data, clé de contenu RSA PKCS#1 v1.5, contenu AES-CBC) avec la première de nos
+/// clés désignée comme destinataire. Rien ne correspond : `NoKey` ; la clé désignée est verrouillée : `Passphrase`
+/// (demander le mot de passe est la seule suite utile) ; autre échec : `Failed`. Pas de réponse différente selon la cause
+/// d'un échec RSA : l'opération reste locale.
+pub fn decrypt(cms_der: &[u8], keys: &[OwnKey]) -> Result<Vec<u8>, DecryptError> {
+    if cms_der.len() > MAX_CMS {
+        return Err(DecryptError::Failed);
+    }
+    let info = ContentInfo::from_der(cms_der).map_err(|_| DecryptError::Failed)?;
+    let env: EnvelopedData = info.content.decode_as().map_err(|_| DecryptError::Failed)?;
+    let mut locked = false;
+    let mut failed = false;
+    for ri in env.recip_infos.0.iter() {
+        let RecipientInfo::Ktri(k) = ri else { continue };
+        for key in keys.iter().filter(|key| is_recipient(&key.cert, &k.rid)) {
+            let Some(secret) = &key.secret else {
+                locked = true;
+                continue;
+            };
+            if k.key_enc_alg.oid != RSA_ENCRYPTION {
+                failed = true; // RSA-OAEP : pas encore pris en charge
+                continue;
+            }
+            let Ok(cek) = secret
+                .decrypt(rsa::Pkcs1v15Encrypt, k.enc_key.as_bytes())
+                .map(zeroize::Zeroizing::new)
+            else {
+                failed = true;
+                continue;
+            };
+            let eci = &env.encrypted_content;
+            let opened = (|| {
+                if !AES_CBC.contains(&eci.content_enc_alg.oid) {
+                    return None; // 3DES, AES-GCM (AuthEnvelopedData) : pas encore pris en charge
+                }
+                let iv: OctetString = eci.content_enc_alg.parameters.as_ref()?.decode_as().ok()?;
+                open_cbc(
+                    &cek,
+                    iv.as_bytes(),
+                    eci.encrypted_content.as_ref()?.as_bytes(),
+                )
+            })();
+            match opened {
+                Some(data) => return Ok(data),
+                None => failed = true,
+            }
+        }
+    }
+    Err(if locked && !failed {
+        DecryptError::Passphrase
+    } else if failed {
+        DecryptError::Failed
+    } else {
+        DecryptError::NoKey
+    })
+}
+
+/// Ce que l'analyse du message brut (calcul) laisse à faire : rien, un verdict, ou un déchiffrement.
+pub enum Step {
+    Done(SmimeInspection),
+    Decrypt {
+        cms: Vec<u8>,
+        recipients: Vec<RecipientIdentifier>,
+        envelope: Envelope,
+    },
+}
+
+/// Verdict d'une signature (`multipart/signed` ou signature opaque) et contenu à afficher. `roots` n'est appelé que pour
+/// une signature : on ne charge pas les autorités du système pour un message ordinaire.
+fn read_signed<A: AsRef<[TrustAnchor<'static>]>>(
+    shape: Shape,
+    envelope: &Envelope,
     roots: impl FnOnce() -> A,
     now: UnixTime,
-) -> Option<SmimeInspection> {
-    let shape = shape(raw)?;
-    let envelope = Envelope::of(raw);
-    Some(match shape {
-        Shape::Encrypted => SmimeInspection {
-            encrypted: true,
-            ..Default::default()
-        },
+) -> SmimeInspection {
+    match shape {
         Shape::Signed { content, signature } => SmimeInspection {
             signature: Some(
-                verify(&signature, Some(&content), &envelope, roots().as_ref(), now).signature,
+                verify(&signature, Some(&content), envelope, roots().as_ref(), now).signature,
             ),
             ..Default::default()
         },
         Shape::Opaque { cms } => {
-            let v = verify(&cms, None, &envelope, roots().as_ref(), now);
+            let v = verify(&cms, None, envelope, roots().as_ref(), now);
             let (body_text, body_html) = v
                 .content
                 .map(|c| crate::mail::mime_util::text_of(&c, true))
@@ -463,25 +614,101 @@ pub fn analyse<A: AsRef<[TrustAnchor<'static>]>>(
                 ..Default::default()
             }
         }
+        Shape::Encrypted { .. } => SmimeInspection::default(),
+    }
+}
+
+/// Analyse un message brut. `None` : pas de S/MIME.
+pub fn analyse<A: AsRef<[TrustAnchor<'static>]>>(
+    raw: &[u8],
+    roots: impl FnOnce() -> A,
+    now: UnixTime,
+) -> Option<Step> {
+    let shape = shape(raw)?;
+    let envelope = Envelope::of(raw);
+    Some(match shape {
+        Shape::Encrypted { cms } => Step::Decrypt {
+            recipients: recipients(&cms),
+            cms,
+            envelope,
+        },
+        other => Step::Done(read_signed(other, &envelope, roots, now)),
     })
 }
 
-/// Lit la forme S/MIME d'un message de la base (`None` : pas de S/MIME). Le calcul se fait hors de l'exécuteur.
+/// Ouvre une enveloppe chiffrée et en tire l'affichage ; le contenu peut être lui-même signé (signé puis chiffré :
+/// vérifié contre l'expéditeur du message extérieur).
+pub fn open_encrypted<A: AsRef<[TrustAnchor<'static>]>>(
+    cms: &[u8],
+    keys: &[OwnKey],
+    envelope: &Envelope,
+    roots: impl FnOnce() -> A,
+    now: UnixTime,
+) -> SmimeInspection {
+    match decrypt(cms, keys) {
+        Ok(data) => {
+            let mut inner = match shape(&data) {
+                Some(s @ (Shape::Signed { .. } | Shape::Opaque { .. })) => {
+                    read_signed(s, envelope, roots, now)
+                }
+                _ => SmimeInspection::default(),
+            };
+            if inner.body_text.is_none() && inner.body_html.is_none() {
+                (inner.body_text, inner.body_html) = crate::mail::mime_util::text_of(&data, true);
+            }
+            inner.encrypted = true;
+            inner
+        }
+        Err(e) => SmimeInspection {
+            encrypted: true,
+            error: Some(e),
+            ..Default::default()
+        },
+    }
+}
+
+pub(crate) fn interrupted(e: tokio::task::JoinError) -> crate::error::AppError {
+    crate::error::AppError::Invalid(msg!(
+        "smime.interrupted",
+        "S/MIME operation interrupted: {detail}",
+        detail = e
+    ))
+}
+
+/// Lit la forme S/MIME d'un message de la base (`None` : pas de S/MIME) ; déchiffre s'il le faut. `passphrase` : mot de
+/// passe du certificat saisi pour cette ouverture (gardé quelques minutes en mémoire, jamais écrit). Le calcul se fait
+/// hors de l'exécuteur ; les clés ne sont lues dans le trousseau que pour un message réellement chiffré.
 pub async fn inspect(
     pool: &sqlx::SqlitePool,
     raw_dir: &std::path::Path,
     message_id: i64,
+    passphrase: Option<&str>,
 ) -> crate::error::Result<Option<SmimeInspection>> {
     let Some(raw) = crate::mail::rawstore::of_message(pool, raw_dir, message_id).await? else {
         return Ok(None);
     };
-    match tokio::task::spawn_blocking(move || analyse(&raw, system_roots, UnixTime::now())).await {
-        Ok(r) => Ok(r),
-        Err(e) => {
-            tracing::warn!("S/MIME analysis interrupted: {e}");
-            Ok(None)
+    let step = tokio::task::spawn_blocking(move || analyse(&raw, system_roots, UnixTime::now()))
+        .await
+        .map_err(interrupted)?;
+    Ok(match step {
+        None => None,
+        Some(Step::Done(r)) => Some(r),
+        Some(Step::Decrypt {
+            cms,
+            recipients,
+            envelope,
+        }) => {
+            // Seules les clés désignées dans l'enveloppe sont lues dans le trousseau (aucune : pas d'accès au trousseau).
+            let keys = crate::smime_store::own_keys(pool, passphrase, &recipients).await?;
+            Some(
+                tokio::task::spawn_blocking(move || {
+                    open_encrypted(&cms, &keys, &envelope, system_roots, UnixTime::now())
+                })
+                .await
+                .map_err(interrupted)?,
+            )
         }
-    }
+    })
 }
 
 #[cfg(test)]
@@ -512,29 +739,38 @@ mod tests {
 
     fn state(raw: &[u8], anchors: &[TrustAnchor<'static>]) -> SmimeState {
         analyse(raw, || anchors.to_vec(), now())
-            .and_then(|i| i.signature)
+            .and_then(|step| match step {
+                Step::Done(i) => i.signature,
+                Step::Decrypt { .. } => None,
+            })
             .map(|s| s.state)
             .unwrap()
     }
 
     /// L'en-tête `From:` de la fixture (ajouté à la volée : openssl n'en met pas).
-    fn with_headers(raw: &[u8], from: &str, date: &str) -> Vec<u8> {
-        let mut out = format!("From: {from}\r\nDate: {date}\r\n").into_bytes();
+    fn done(raw: &[u8]) -> SmimeInspection {
+        match analyse(raw, ca, now()) {
+            Some(Step::Done(i)) => i,
+            _ => panic!("pas une signature"),
+        }
+    }
+
+    /// Sans `Date:` (None) : la date de signature n'est pas comparée.
+    fn with_headers(raw: &[u8], from: &str, date: Option<&str>) -> Vec<u8> {
+        let date = date.map_or(String::new(), |d| format!("Date: {d}\r\n"));
+        let mut out = format!("From: {from}\r\n{date}").into_bytes();
         out.extend_from_slice(raw);
         out
     }
-
-    /// Proche de la date de signature des fixtures (26 nov. 2026, vers 13 h 30 UTC) : écart bien sous l'heure tolérée.
-    const DATE: &str = "Thu, 26 Nov 2026 14:00:00 +0000";
 
     #[test]
     fn signature_rsa_detachee_valide() {
         let raw = with_headers(
             &fixture("rsa_detached.eml"),
             "Alice <alice@example.org>",
-            DATE,
+            None,
         );
-        let i = analyse(&raw, ca, now()).unwrap();
+        let i = done(&raw);
         let sig = i.signature.unwrap();
         assert_eq!(sig.state, SmimeState::Valid);
         assert_eq!(sig.signer.as_deref(), Some("alice@example.org"));
@@ -547,19 +783,19 @@ mod tests {
             "rsa_sha384_detached.eml",
             "noeku_detached.eml",
         ] {
-            let raw = with_headers(&fixture(name), "alice@example.org", DATE);
+            let raw = with_headers(&fixture(name), "alice@example.org", None);
             assert_eq!(state(&raw, &ca()), SmimeState::Valid, "{name}");
         }
         // signature opaque : le contenu est extrait pour l'affichage
-        let raw = with_headers(&fixture("rsa_opaque.eml"), "alice@example.org", DATE);
-        let i = analyse(&raw, ca, now()).unwrap();
+        let raw = with_headers(&fixture("rsa_opaque.eml"), "alice@example.org", None);
+        let i = done(&raw);
         assert_eq!(i.signature.unwrap().state, SmimeState::Valid);
         assert_eq!(i.body_text.as_deref().map(str::trim), Some("Bonjour Bob"));
     }
 
     #[test]
     fn contenu_altere_est_invalide() {
-        let raw = with_headers(&fixture("rsa_detached.eml"), "alice@example.org", DATE);
+        let raw = with_headers(&fixture("rsa_detached.eml"), "alice@example.org", None);
         let altered = String::from_utf8(raw)
             .unwrap()
             .replace("Bonjour Bob", "Bonjour Bib")
@@ -569,29 +805,31 @@ mod tests {
 
     #[test]
     fn autorite_inconnue_ou_usage_serveur_est_non_fiable() {
-        let raw = with_headers(&fixture("rsa_detached.eml"), "alice@example.org", DATE);
+        let raw = with_headers(&fixture("rsa_detached.eml"), "alice@example.org", None);
         assert_eq!(state(&raw, &[]), SmimeState::Untrusted);
-        let tls = with_headers(&fixture("tls_detached.eml"), "alice@example.org", DATE);
+        let tls = with_headers(&fixture("tls_detached.eml"), "alice@example.org", None);
         assert_eq!(state(&tls, &ca()), SmimeState::Untrusted);
     }
 
     #[test]
     fn adresse_et_date_sont_comparees_a_l_en_tete() {
-        let other = with_headers(&fixture("rsa_detached.eml"), "mallory@example.net", DATE);
+        let other = with_headers(&fixture("rsa_detached.eml"), "mallory@example.net", None);
         assert_eq!(state(&other, &ca()), SmimeState::AddressMismatch);
         // les fixtures sont signées fin 2026 : un message daté de 2020 s'écarte de plus d'une heure
         let old = with_headers(
             &fixture("rsa_detached.eml"),
             "ALICE@example.org",
-            "Mon, 06 Jan 2020 10:00:00 +0000",
+            Some("Mon, 06 Jan 2020 10:00:00 +0000"),
         );
         assert_eq!(state(&old, &ca()), SmimeState::TimeMismatch);
     }
 
     #[test]
     fn message_chiffre_ou_sans_smime() {
-        let enc = analyse(&fixture("rsa_encrypted.eml"), ca, now()).unwrap();
-        assert!(enc.encrypted && enc.signature.is_none());
+        assert!(matches!(
+            analyse(&fixture("rsa_encrypted.eml"), ca, now()),
+            Some(Step::Decrypt { .. })
+        ));
         assert!(analyse(
             b"From: a@b.c\r\n\r\nbonjour",
             ca,

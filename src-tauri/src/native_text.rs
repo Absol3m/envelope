@@ -29,6 +29,8 @@ pub struct NativeTexts {
     pub save_folder_title: String,
     pub pgp_pick_title: String,
     pub pgp_filter: String,
+    pub smime_pick_title: String,
+    pub smime_filter: String,
 }
 
 /// Statique plutôt qu'`AppState` : l'invite du système et le port de rappel OAuth n'ont pas d'`AppHandle` sous la main.

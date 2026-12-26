@@ -190,5 +190,22 @@
     "signingHint": "The key that signs messages sent from each address. Sent messages are only signed when you turn signing on while writing.",
     "signingFor": "Signing key for {{email}}",
     "noSigning": "No signing key"
+  },
+  "smime": {
+    "title": "S/MIME certificates",
+    "hint": "Import your certificate and private key (a .p12 or .pfx file) to read encrypted messages. The key is stored in your system keychain, never in the database; decrypted messages are never saved or indexed.",
+    "empty": "No certificates yet.",
+    "validity": "Valid {{from}} → {{to}}",
+    "protected": "Password required",
+    "keychain": "Keychain",
+    "delete": "Delete",
+    "deleteConfirm": "Delete this certificate and its private key from this computer?",
+    "deleted": "Certificate deleted.",
+    "deleteFailed": "Couldn't delete the certificate: {{error}}",
+    "password": "File password",
+    "protect": "Keep the key locked by this password: ask for it when I open an encrypted message (recommended)",
+    "import": "Import a certificate file…",
+    "imported": "Certificate imported: {{name}}",
+    "importFailed": "Couldn't import the certificate: {{error}}"
   }
 }

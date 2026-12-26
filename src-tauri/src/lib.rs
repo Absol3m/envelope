@@ -29,6 +29,7 @@ mod reminders;
 mod rules;
 mod scheduled;
 mod smime;
+mod smime_store;
 mod templates;
 mod tls;
 #[cfg(desktop)]
@@ -262,6 +263,9 @@ pub fn run() {
             commands::pgp_recipient_key,
             commands::pgp_inspect,
             commands::smime_inspect,
+            commands::smime_list_certs,
+            commands::smime_import_pick,
+            commands::smime_delete_cert,
             commands::set_thread_read,
             commands::set_thread_starred,
             commands::move_thread,

@@ -16,6 +16,7 @@ import { useMail, type SettingsTab } from "@/lib/store";
 import type { ColorsPref, ThemePref } from "@/lib/theme";
 import { cn, errText } from "@/lib/utils";
 import { ShortcutList } from "./Shortcuts";
+import { SmimeSection } from "./SmimeSection";
 import { AddAccountForm } from "./AddAccountForm";
 import { RulesPanel } from "./RulesPanel";
 import { isMac, isWindows, settingsLabel } from "@/lib/platform";
@@ -635,7 +636,7 @@ export function Settings() {
         <h2 className="mb-5 text-[18px] font-semibold tracking-tight">{TABS.find((t) => t.id === settingsTab)?.label}</h2>
         {settingsTab === "accounts" && <AccountsPanel />}
         {settingsTab === "rules" && <RulesPanel />}
-        {settingsTab === "security" && <><LockSection /><PgpSection /></>}
+        {settingsTab === "security" && <><LockSection /><PgpSection /><SmimeSection /></>}
         {settingsTab === "agent" && <AgentPanel />}
         {settingsTab === "appearance" && <AppearancePanel />}
         {settingsTab === "shortcuts" && <ShortcutList />}

@@ -79,6 +79,8 @@
     "noAddress": "The signing certificate contains no email address: it can't be tied to the sender.",
     "timeMismatch": "Signature by {{signer}} is valid, but it was made more than an hour away from the message date: it may have been replayed.",
     "unsupported": "Signed with an algorithm that isn't supported yet: the signature can't be verified.",
-    "encrypted": "Encrypted S/MIME message: opening these isn't supported yet."
+    "noKey": "Encrypted S/MIME message: none of your certificates can open it. Import the right one in Settings › Security.",
+    "failed": "This encrypted S/MIME message can't be read (corrupted, or an algorithm that isn't supported yet).",
+    "decrypted": "Encrypted message, decrypted on this computer."
   }
 }

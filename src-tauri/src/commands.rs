@@ -91,6 +91,7 @@ pub async fn reset_app(
         secrets::delete_client(p).await?;
     }
     crate::pgp_store::delete_all_secrets(&state.db).await?;
+    crate::smime_store::delete_all(&state.db).await?;
     lock.reset(&state.db).await?;
     for dir in [&state.raw_dir, &state.attachments_dir] {
         let _ = tokio::fs::remove_dir_all(dir).await;
@@ -858,13 +859,59 @@ pub async fn pgp_inspect(
     crate::pgp_store::inspect(&state.db, &state.raw_dir, message_id, passphrase.as_deref()).await
 }
 
-/// Signature S/MIME d'un message (`None` : pas du S/MIME) : signature, chaîne de confiance du système, adresse, date.
+/// Certificats S/MIME importés.
+#[tauri::command]
+pub async fn smime_list_certs(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::smime_store::SmimeCertInfo>> {
+    crate::smime_store::list(&state.db).await
+}
+
+/// Ouvre le sélecteur de fichier natif et importe le certificat PKCS#12 choisi. `password` : celui du fichier ; `protect` :
+/// la clé reste chiffrée par ce mot de passe dans le trousseau. `None` si l'utilisateur annule.
+#[tauri::command]
+pub async fn smime_import_pick(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    password: String,
+    protect: bool,
+) -> Result<Option<crate::smime_store::SmimeCertInfo>> {
+    use tauri_plugin_dialog::DialogExt;
+    let texts = crate::native_text::get();
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title(&texts.smime_pick_title)
+        .add_filter(&texts.smime_filter, &["p12", "pfx"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let path = picks::dialog_path(picked)?;
+    // Taille vérifiée avant de lire le fichier : borne contre un fichier énorme.
+    if tokio::fs::metadata(&path).await?.len() > crate::smime_store::MAX_P12 as u64 {
+        return Err(crate::smime_store::invalid_p12());
+    }
+    let data = tokio::fs::read(&path).await?;
+    crate::smime_store::import_p12(&state.db, data, password, protect)
+        .await
+        .map(Some)
+}
+
+#[tauri::command]
+pub async fn smime_delete_cert(state: State<'_, AppState>, fingerprint: String) -> Result<()> {
+    crate::smime_store::delete(&state.db, &fingerprint).await
+}
+
+/// Signature et contenu déchiffré d'un message S/MIME (`None` : pas du S/MIME). `passphrase` : mot de passe du certificat
+/// (si sa clé est gardée verrouillée) ; il reste en mémoire quelques minutes, jamais écrit.
 #[tauri::command]
 pub async fn smime_inspect(
     state: State<'_, AppState>,
     message_id: i64,
+    passphrase: Option<String>,
 ) -> Result<Option<crate::smime::SmimeInspection>> {
-    crate::smime::inspect(&state.db, &state.raw_dir, message_id).await
+    crate::smime::inspect(&state.db, &state.raw_dir, message_id, passphrase.as_deref()).await
 }
 
 #[tauri::command]

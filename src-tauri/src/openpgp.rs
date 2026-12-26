@@ -11,7 +11,7 @@ use pgp::composed::{
 use pgp::crypto::hash::HashAlgorithm;
 use pgp::crypto::sym::SymmetricKeyAlgorithm;
 use pgp::types::{KeyDetails, Password, VerifyingKey};
-use rand::thread_rng;
+
 use serde::Serialize;
 
 /// Taille maximale d'un élément PGP lu (clé, message, signature) : borne contre un message forgé.
@@ -410,10 +410,10 @@ pub fn sign_detached(
     // `sign_binary_data` veut un type concret (pas `dyn`) : deux appels, une seule règle de choix de clé.
     let signed = match signing_subkey(key) {
         Some(s) => {
-            DetachedSignature::sign_binary_data(thread_rng(), &s.key, &password, hash, content)
+            DetachedSignature::sign_binary_data(&mut rand::rng(), &s.key, &password, hash, content)
         }
         None => DetachedSignature::sign_binary_data(
-            thread_rng(),
+            &mut rand::rng(),
             &key.primary_key,
             &password,
             hash,
@@ -438,7 +438,7 @@ pub fn encrypt_to(
     signer: Option<(&SignedSecretKey, Option<&str>)>,
 ) -> std::result::Result<String, SealError> {
     let mut builder = MessageBuilder::from_bytes("", data.to_vec())
-        .seipd_v1(thread_rng(), SymmetricKeyAlgorithm::AES256);
+        .seipd_v1(&mut rand::rng(), SymmetricKeyAlgorithm::AES256);
     for r in recipients {
         let sub = r
             .cert
@@ -452,14 +452,14 @@ pub fn encrypt_to(
             })
             .ok_or(SealError::NoEncryptionKey)?;
         builder
-            .encrypt_to_key(thread_rng(), sub)
+            .encrypt_to_key(&mut rand::rng(), sub)
             .map_err(|_| SealError::Failed)?;
     }
     if let Some((key, passphrase)) = signer {
         let password = passphrase.map_or_else(Password::empty, Password::from);
         builder.sign(signing_key(key), password, HashAlgorithm::Sha256);
     }
-    match builder.to_armored_string(thread_rng(), Default::default()) {
+    match builder.to_armored_string(&mut rand::rng(), Default::default()) {
         Ok(armored) => Ok(armored),
         Err(_) if signer.is_some_and(|(k, _)| locked(k)) => Err(SealError::Passphrase),
         Err(_) => Err(SealError::Failed),
@@ -476,7 +476,6 @@ pub(crate) mod tests {
     use pgp::crypto::hash::HashAlgorithm;
     use pgp::crypto::sym::SymmetricKeyAlgorithm;
     use pgp::ser::Serialize;
-    use rand::thread_rng;
 
     /// Clé Ed25519 + sous-clé de chiffrement, avec ou sans phrase secrète.
     pub(crate) fn keygen(uid: &str, passphrase: Option<&str>) -> SignedSecretKey {
@@ -496,7 +495,7 @@ pub(crate) mod tests {
         if let Some(pw) = passphrase {
             p.passphrase(Some(pw.to_string()));
         }
-        p.build().unwrap().generate(thread_rng()).unwrap()
+        p.build().unwrap().generate(&mut rand::rng()).unwrap()
     }
 
     fn sk(k: &SignedSecretKey, passphrase: Option<&str>) -> SecretKey {
@@ -509,7 +508,7 @@ pub(crate) mod tests {
 
     pub(crate) fn sign(key: &SignedSecretKey, data: &[u8]) -> Vec<u8> {
         DetachedSignature::sign_binary_data(
-            thread_rng(),
+            &mut rand::rng(),
             &key.primary_key,
             &Password::empty(),
             HashAlgorithm::Sha256,
@@ -523,10 +522,10 @@ pub(crate) mod tests {
     pub(crate) fn encrypt(to: &SignedSecretKey, data: &[u8]) -> Vec<u8> {
         let pk = SignedPublicKey::from(to.clone());
         let mut b = MessageBuilder::from_bytes("", data.to_vec())
-            .seipd_v1(thread_rng(), SymmetricKeyAlgorithm::AES256);
-        b.encrypt_to_key(thread_rng(), &pk.public_subkeys[0])
+            .seipd_v1(&mut rand::rng(), SymmetricKeyAlgorithm::AES256);
+        b.encrypt_to_key(&mut rand::rng(), &pk.public_subkeys[0])
             .unwrap();
-        b.to_armored_string(thread_rng(), Default::default())
+        b.to_armored_string(&mut rand::rng(), Default::default())
             .unwrap()
             .into_bytes()
     }

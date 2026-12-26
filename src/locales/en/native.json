@@ -8,5 +8,7 @@
   "mboxFilter": "mbox mailbox",
   "saveFolderTitle": "Choose a folder for the attachments",
   "pgpPickTitle": "Choose an OpenPGP key file",
-  "pgpFilter": "OpenPGP key"
+  "pgpFilter": "OpenPGP key",
+  "smimePickTitle": "Choose a certificate file (PKCS#12)",
+  "smimeFilter": "Certificate (PKCS#12)"
 }

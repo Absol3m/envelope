@@ -187,6 +187,12 @@
       "seal_failed": "Impossible de signer ou de chiffrer le message",
       "no_signing_key": "Aucune clé OpenPGP n'est définie pour {{address}} : choisissez-en une dans les réglages",
       "no_recipient_key": "Aucune clé OpenPGP acceptée pour {{address}}"
+    },
+    "smime": {
+      "invalid_p12": "Ce n'est pas un fichier PKCS#12 lisible",
+      "bad_password": "Mot de passe incorrect pour ce fichier",
+      "unsupported_key": "Seuls les certificats RSA sont pris en charge pour l'instant",
+      "interrupted": "Opération S/MIME interrompue : {{detail}}"
     }
   },
   "load": "Chargement impossible",

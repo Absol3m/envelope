@@ -79,6 +79,8 @@
     "noAddress": "Le certificat de signature ne contient aucune adresse e-mail : on ne peut pas le rattacher à l'expéditeur.",
     "timeMismatch": "La signature de {{signer}} est valide, mais elle a été faite à plus d'une heure de la date du message : elle a peut-être été rejouée.",
     "unsupported": "Signé avec un algorithme pas encore pris en charge : la signature ne peut pas être vérifiée.",
-    "encrypted": "Message S/MIME chiffré : l'ouverture de ces messages n'est pas encore prise en charge."
+    "noKey": "Message S/MIME chiffré : aucun de tes certificats ne peut l'ouvrir. Importe le bon dans Réglages › Sécurité.",
+    "failed": "Ce message S/MIME chiffré est illisible (corrompu, ou algorithme pas encore pris en charge).",
+    "decrypted": "Message chiffré, déchiffré sur cet ordinateur."
   }
 }

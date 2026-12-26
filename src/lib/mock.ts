@@ -2,7 +2,7 @@ import { i18next, t } from "./i18n";
 import { isEmail, sameAddr } from "./utils";
 import { compileSpec, parseSearch, type SearchableMessage } from "./searchSpec";
 import type { FolderRole } from "./bindings/FolderRole";
-import type { Account, Backend, ReminderKind, Rule, Detected, DiskEncryption, LockStatus, OutgoingMessage, Template, DetailAttachment, DetailMessage, FolderRow, McpInfo, PgpAcceptanceInfo, PgpKeyInfo, PgpSigningInfo, ThreadDetail, ThreadQuery, ThreadSummary } from "./api";
+import type { Account, Backend, ReminderKind, Rule, Detected, DiskEncryption, LockStatus, OutgoingMessage, Template, DetailAttachment, DetailMessage, FolderRow, McpInfo, PgpAcceptanceInfo, PgpKeyInfo, PgpSigningInfo, SmimeCertInfo, ThreadDetail, ThreadQuery, ThreadSummary } from "./api";
 
 /* Boîte de démonstration : données crédibles, en mémoire. Sert à présenter l'interface sans
    compte (et en navigateur, hors Tauri). Les actions (lire, suivre, archiver) y sont réelles. */
@@ -17,6 +17,7 @@ const QUEUE: { id: number; accountId: string; message: OutgoingMessage; sendAt: 
 
 const PGP_KEYS: PgpKeyInfo[] = [];
 const PGP_ACCEPT: PgpAcceptanceInfo[] = [];
+let SMIME_CERTS: SmimeCertInfo[] = [];
 const PGP_SIGNING: PgpSigningInfo[] = [];
 
 /** Contrôles du moteur avant d'envoyer un message OpenPGP : clé de l'expéditeur, clé acceptée de chaque destinataire. */
@@ -492,6 +493,14 @@ export const demoBackend: Backend = {
   pgpRecipientKey: (email) => delay(PGP_ACCEPT.find((a) => a.email === email.toLowerCase() && a.decision !== "rejected")?.fingerprint ?? null, 20),
   pgpInspect: () => delay(null, 10),
   smimeInspect: () => delay(null, 10),
+  smimeListCerts: () => delay([...SMIME_CERTS], 20),
+  smimeImportPick: (password, protect) => {
+    if (password !== "demo") return Promise.reject(new Error(t("demo:wrongPassword")));
+    const c: SmimeCertInfo = { fingerprint: `DEMO${SMIME_CERTS.length}`, subject: "CN=Demo", emails: ["demo@example.org"], hasSecret: true, protected: protect, notBefore: 1_700_000_000, notAfter: 1_900_000_000 };
+    SMIME_CERTS.push(c);
+    return delay(c, 60);
+  },
+  smimeDeleteCert: (fingerprint) => { SMIME_CERTS = SMIME_CERTS.filter((c) => c.fingerprint !== fingerprint); return delay(undefined, 20); },
   lockStatus: () => delay({ ...LOCK }, 20),
   unlockPassword: (password) => (password === "demo1234" ? ((LOCK.locked = false), delay(undefined, 200)) : Promise.reject(new Error(t("demo:wrongPassword")))),
   unlockSystem: () => ((LOCK.locked = false), delay(undefined, 300)),

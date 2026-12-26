@@ -36,6 +36,7 @@ export type { PgpAcceptanceInfo } from "./bindings/PgpAcceptanceInfo";
 export type { PgpInspection } from "./bindings/PgpInspection";
 export type { PgpKeyInfo } from "./bindings/PgpKeyInfo";
 export type { PgpSignature } from "./bindings/PgpSignature";
+export type { SmimeCertInfo } from "./bindings/SmimeCertInfo";
 export type { SmimeInspection } from "./bindings/SmimeInspection";
 export type { SmimeSignature } from "./bindings/SmimeSignature";
 export type { SmimeState } from "./bindings/SmimeState";
@@ -59,6 +60,7 @@ import type { Account } from "./bindings/Account";
 import type { PgpAcceptance } from "./bindings/PgpAcceptance";
 import type { PgpAcceptanceInfo } from "./bindings/PgpAcceptanceInfo";
 import type { PgpInspection } from "./bindings/PgpInspection";
+import type { SmimeCertInfo } from "./bindings/SmimeCertInfo";
 import type { SmimeInspection } from "./bindings/SmimeInspection";
 import type { PgpKeyInfo } from "./bindings/PgpKeyInfo";
 import type { PgpSigningInfo } from "./bindings/PgpSigningInfo";
@@ -196,8 +198,12 @@ export interface Backend {
   pgpRecipientKey(email: string): Promise<string | null>;
   /** Signature et contenu déchiffré d'un message PGP ; `null` : le message n'est pas du PGP. `passphrase` : phrase secrète de la clé privée. */
   pgpInspect(messageId: number, passphrase?: string): Promise<PgpInspection | null>;
-  /** Signature S/MIME d'un message (`null` : pas du S/MIME). */
-  smimeInspect(messageId: number): Promise<SmimeInspection | null>;
+  /** Signature et contenu déchiffré d'un message S/MIME (`null` : pas du S/MIME). `passphrase` : mot de passe du certificat. */
+  smimeInspect(messageId: number, passphrase?: string): Promise<SmimeInspection | null>;
+  smimeListCerts(): Promise<SmimeCertInfo[]>;
+  /** Sélecteur de fichier natif puis import du PKCS#12 choisi (`null` : annulé). `protect` : la clé reste chiffrée par `password`. */
+  smimeImportPick(password: string, protect: boolean): Promise<SmimeCertInfo | null>;
+  smimeDeleteCert(fingerprint: string): Promise<void>;
   lockStatus(): Promise<LockStatus>;
   unlockPassword(password: string): Promise<void>;
   /** Ouvre l'invite d'authentification du système (Touch ID, Windows Hello) ; se termine quand elle est close. */
@@ -308,7 +314,10 @@ export const tauriBackend: Backend = {
   pgpSetSigningKey: (accountId, email, fingerprint) => invoke("pgp_set_signing_key", { accountId, email, fingerprint }),
   pgpRecipientKey: (email) => invoke("pgp_recipient_key", { email }),
   pgpInspect: (messageId, passphrase) => invoke("pgp_inspect", { messageId, passphrase: passphrase ?? null }),
-  smimeInspect: (messageId) => invoke("smime_inspect", { messageId }),
+  smimeInspect: (messageId, passphrase) => invoke("smime_inspect", { messageId, passphrase: passphrase ?? null }),
+  smimeListCerts: () => invoke("smime_list_certs"),
+  smimeImportPick: (password, protect) => invoke("smime_import_pick", { password, protect }),
+  smimeDeleteCert: (fingerprint) => invoke("smime_delete_cert", { fingerprint }),
   inlineImages: async (messageId) => {
     const ids = await invoke<Record<string, number>>("inline_images", { messageId });
     return Object.fromEntries(Object.entries(ids).map(([cid, id]) => [cid, tauriBackend.attachmentSrc(id)]));

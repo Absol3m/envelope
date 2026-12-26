@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Régénère les fixtures S/MIME des tests (src-tauri/src/smime.rs) avec OpenSSL. Les clés privées restent dans un dossier
 # temporaire supprimé à la fin : seuls l'autorité de test (certificat public) et les messages signés sont versionnés.
-# Validité de 100 ans (autorité et certificats) : les tests ne dépendent pas de l'horloge réelle. Les messages sont
-# signés à la date de génération : si on régénère, mettre à jour `DATE` dans les tests de `smime.rs`.
+# Validité de 100 ans (autorité et certificats) : les tests ne dépendent pas de l'horloge réelle (ils n'ajoutent pas
+# d'en-tête `Date:` sauf pour tester l'écart de date, qui part de 2020, donc toujours trop loin).
 set -euo pipefail
 out="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
@@ -35,3 +35,9 @@ done
 openssl smime -sign -in body.txt -signer rsa.pem -inkey rsa.key -md sha384 -out "$out/rsa_sha384_detached.eml"
 openssl smime -sign -nodetach -in body.txt -signer rsa.pem -inkey rsa.key -md sha256 -out "$out/rsa_opaque.eml"
 openssl smime -encrypt -in body.txt -aes256 -out "$out/rsa_encrypted.eml" rsa.pem
+# signé puis chiffré (le contenu déchiffré est un multipart/signed)
+openssl smime -sign -in body.txt -signer rsa.pem -inkey rsa.key -md sha256 -out signed.tmp
+openssl smime -encrypt -in signed.tmp -aes256 -out "$out/rsa_signed_encrypted.eml" rsa.pem
+# fichiers PKCS#12 (certificat de alice, sa clé et la chaîne) : moderne (AES) et ancien (3DES/RC2, comme les exporte macOS)
+openssl pkcs12 -export -inkey rsa.key -in rsa.pem -certfile ca.pem -out "$out/modern.p12" -passout pass:secret
+openssl pkcs12 -export -legacy -inkey rsa.key -in rsa.pem -certfile ca.pem -out "$out/legacy.p12" -passout pass:secret
