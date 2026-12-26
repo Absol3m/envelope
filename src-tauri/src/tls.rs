@@ -8,9 +8,28 @@
 use std::sync::{Arc, OnceLock};
 
 use rustls_platform_verifier::BuilderVerifierExt;
+use tokio_rustls::rustls::crypto::CryptoProvider;
 use tokio_rustls::rustls::ClientConfig;
 
 use crate::error::{AppError, Result};
+
+/// Installe le fournisseur cryptographique de rustls (un seul par processus ; sans effet s'il est déjà installé).
+/// `ring` est déclaré obsolète par rustls 0.23.48 faute d'échange de clés post-quantique ; migrer vers aws-lc-rs touche
+/// IMAP, SMTP et HTTPS sur les trois systèmes (compilation C) : suivi dans une issue, d'ici là l'avertissement n'est
+/// levé qu'ici.
+#[allow(deprecated)]
+fn ring_provider() -> CryptoProvider {
+    tokio_rustls::rustls::crypto::ring::default_provider()
+}
+
+pub fn install_crypto_provider() {
+    let _ = ring_provider().install_default();
+}
+
+/// Le même fournisseur, pour construire une configuration (`builder_with_provider`, que rustls préfère à `builder`).
+pub fn crypto_provider() -> Arc<CryptoProvider> {
+    Arc::new(ring_provider())
+}
 
 /// Configuration TLS client, construite une fois.
 pub fn client_config() -> Result<Arc<ClientConfig>> {
@@ -18,9 +37,16 @@ pub fn client_config() -> Result<Arc<ClientConfig>> {
     if let Some(cfg) = CFG.get() {
         return Ok(cfg.clone());
     }
-    // Un seul fournisseur cryptographique par processus ; sans effet s'il est déjà installé.
-    let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
-    let cfg = ClientConfig::builder()
+    install_crypto_provider();
+    let cfg = ClientConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| {
+            AppError::Invalid(msg!(
+                "tls.verifier_unavailable",
+                "certificate verification unavailable: {detail}",
+                detail = e
+            ))
+        })?
         .with_platform_verifier()
         .map_err(|e| {
             AppError::Invalid(msg!(

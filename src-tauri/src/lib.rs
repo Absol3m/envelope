@@ -115,7 +115,7 @@ fn main_window(app: &tauri::App) -> tauri::Result<()> {
 
 pub fn run() {
     // Un seul fournisseur crypto rustls pour tout le process (IMAP, SMTP, HTTP).
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::tls::install_crypto_provider();
 
     tracing_subscriber::fmt()
         .with_env_filter(

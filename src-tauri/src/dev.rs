@@ -88,7 +88,7 @@ fn build(seed: &Seed, to: &Mailbox) -> Result<Vec<u8>> {
 /// Les identifiants viennent du trousseau, comme pour l'application. Retourne le nombre déposé.
 pub async fn seed_inbox(db_path: &Path, email: &str) -> Result<usize> {
     // Même fournisseur crypto que l'application (un seul par process).
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::tls::install_crypto_provider();
     let pool = SqlitePool::connect_with(
         SqliteConnectOptions::new()
             .filename(db_path)
@@ -468,7 +468,7 @@ pub async fn seed_photo_thread(data_dir: &Path, images_dir: &Path) -> Result<usi
 /// `subject` (essai de bout en bout : copie vérifiée, puis suppression sur le serveur).
 pub async fn archive_local_by_subject(data_dir: &Path, subject: &str) -> Result<String> {
     use crate::mail::{account, local};
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::tls::install_crypto_provider();
     let pool = crate::db::init(&crate::db::db_path(data_dir)).await?;
     let (thread_id, folder_id, title): (i64, i64, String) = sqlx::query_as(
         "SELECT m.thread_id, m.folder_id, m.subject FROM messages m JOIN folders f ON f.id = m.folder_id \
@@ -499,7 +499,7 @@ pub async fn archive_local_by_subject(data_dir: &Path, subject: &str) -> Result<
 /// Nombre de messages de la boîte de réception **du serveur** dont l'objet contient `subject`.
 pub async fn server_inbox_count(data_dir: &Path, subject: &str) -> Result<usize> {
     use crate::mail::{account, imap};
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::tls::install_crypto_provider();
     let pool = crate::db::init(&crate::db::db_path(data_dir)).await?;
     let acct = account::list(&pool)
         .await?
@@ -588,7 +588,7 @@ pub async fn import_check(root: &Path) -> Result<String> {
 /// Test de connexion et d'authentification SMTP du premier compte (aucun message n'est envoyé).
 pub async fn smtp_check(data_dir: &Path) -> Result<()> {
     use crate::mail::{account, smtp};
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::tls::install_crypto_provider();
     let pool = crate::db::init(&crate::db::db_path(data_dir)).await?;
     let acct = account::list(&pool)
         .await?

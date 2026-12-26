@@ -356,17 +356,21 @@ pub(crate) mod starttls_tests {
 
     /// Autorité de test : certificat auto-signé pour `localhost`, côté serveur et côté client.
     pub(crate) fn tls_pair() -> (TlsAcceptor, Arc<ClientConfig>) {
-        let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+        crate::tls::install_crypto_provider();
         let ck = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let cert: CertificateDer<'static> = ck.cert.der().clone();
         let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(ck.signing_key.serialize_der()));
-        let server = ServerConfig::builder()
+        let server = ServerConfig::builder_with_provider(crate::tls::crypto_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(vec![cert.clone()], key)
             .unwrap();
         let mut roots = RootCertStore::empty();
         roots.add(cert).unwrap();
-        let client = ClientConfig::builder()
+        let client = ClientConfig::builder_with_provider(crate::tls::crypto_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth();
         (TlsAcceptor::from(Arc::new(server)), Arc::new(client))

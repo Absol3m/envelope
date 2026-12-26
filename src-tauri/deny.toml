@@ -16,10 +16,6 @@ targets = [
 unmaintained = "workspace"
 # Chaque exception dit pourquoi elle est acceptable et ce qui la lèvera.
 ignore = [
-  # SQLite embarqué (< 3.54) : fuite de mémoire si l'on ouvre un .db accompagné d'un -wal forgé par un tiers.
-  # L'application n'ouvre que sa propre base ; le serveur MCP (lecture seule) ouvre celle qu'on lui désigne : ne lui
-  # désigner qu'une base de confiance. Levée : sqlx doit passer à libsqlite3-sys >= 0.39 (sqlx-sqlite 0.9.0 exige 0.30).
-  { id = "RUSTSEC-2026-0459", reason = "base ouverte seulement si elle est à nous ; en attente de sqlx (libsqlite3-sys >= 0.39)" },
   # chrono : non maintenu, aucune version corrigée ; informationnel (pas une faille). Levée : migration vers time ou jiff (#119).
   { id = "RUSTSEC-2026-0543", reason = "chrono non maintenu sans correctif ; migration vers time/jiff suivie dans #119" },
 ]
