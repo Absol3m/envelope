@@ -1,7 +1,8 @@
 import { Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import type { Rule, RuleMove } from "@/lib/api";
+import type { Account, Rule, RuleMove, SieveState } from "@/lib/api";
+import { sieveAccounts } from "@/lib/views";
 import { useMail } from "@/lib/store";
 import { cn, errText } from "@/lib/utils";
 import { btnGhost, btnPrimary, IconButton, inputCls } from "./ui/primitives";
@@ -72,8 +73,62 @@ export function RulesPanel() {
           <button className={`${btnGhost} gap-2`} disabled={busy || rules.length === 0} onClick={() => setConfirming(true)}><Play size={14} /> {tr("rules:runNow")}</button>
         )}
       </div>
+      <ServerFilters accounts={sieveAccounts(accounts)} />
       {editing && <RuleForm key={editing.id} rule={editing} accounts={accounts.filter((a) => a.id !== "local")} onCancel={() => setEditing(null)} onSave={save} />}
     </>
+  );
+}
+
+/** Filtres du serveur (Sieve) : par compte, l'état et l'installation des règles. Interrogé à l'ouverture (une
+ *  connexion par compte), le serveur étant la seule source de vérité. */
+function ServerFilters({ accounts }: { accounts: Account[] }) {
+  if (accounts.length === 0) return null;
+  return (
+    <section className="mt-6">
+      <h3 className="text-[13px] font-semibold">{tr("rules:server.title")}</h3>
+      <p className="mb-3 mt-1 text-[12.5px] text-muted">{tr("rules:server.intro")}</p>
+      <ul className="divide-y divide-border rounded-xl border border-border">
+        {accounts.map((a) => <ServerFilterRow key={a.id} account={a} />)}
+      </ul>
+    </section>
+  );
+}
+
+function ServerFilterRow({ account }: { account: Account }) {
+  const { backend, toast } = useMail(useShallow((s) => ({ backend: s.backend, toast: s.toast })));
+  const [state, setState] = useState<SieveState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    backend.sieveStatus(account.id).then((s) => live && setState(s), (e) => live && setError(errText(e)));
+    return () => { live = false; };
+  }, [backend, account.id]);
+
+  const act = async (op: "sieveInstall" | "sieveRemove", done: string) => {
+    setBusy(true);
+    try { setState(await backend[op](account.id)); setError(null); toast({ message: tr(done) }); }
+    catch (e) { toast({ message: tr("rules:server.failed", { error: errText(e) }), tone: "error" }); }
+    finally { setBusy(false); }
+  };
+  const status = error ? tr("rules:server.unavailable", { error })
+    : !state ? tr("rules:server.checking")
+    : state.otherActive !== null ? tr("rules:server.otherActive", { name: state.otherActive })
+    : tr(state.installed ? "rules:server.installed" : "rules:server.notInstalled");
+  return (
+    <li className="flex items-center gap-3 px-3.5 py-2.5">
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[13px] font-medium">{account.email}</div>
+        <div className="text-[12px] text-muted">{status}</div>
+        {state && state.kept.length > 0 && (
+          <div className="text-[12px] text-muted">{tr("rules:server.kept", { names: state.kept.map((k) => tr(`rules:server.reasons.${k.reason}`, { name: k.name })).join(", ") })}</div>
+        )}
+      </div>
+      {state && state.otherActive === null && (
+        <button className={btnGhost} disabled={busy} onClick={() => void act("sieveInstall", "rules:server.installedToast")}>{tr(state.installed ? "rules:server.update" : "rules:server.install")}</button>
+      )}
+      {state?.installed && <button className={btnGhost} disabled={busy} onClick={() => void act("sieveRemove", "rules:server.removedToast")}>{tr("rules:server.remove")}</button>}
+    </li>
   );
 }
 

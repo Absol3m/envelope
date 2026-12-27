@@ -48,6 +48,7 @@ export type { OutgoingMessage } from "./bindings/OutgoingMessage";
 export type { Provider } from "./bindings/Provider";
 export type { ReminderKind } from "./bindings/ReminderKind";
 export type { Rule } from "./bindings/Rule";
+export type { SieveState } from "./bindings/SieveState";
 export type { Security } from "./bindings/Security";
 export type { RuleMove } from "./bindings/RuleMove";
 export type { ScheduledSend } from "./bindings/ScheduledSend";
@@ -81,6 +82,7 @@ import type { OAuthProviderId } from "./bindings/OAuthProviderId";
 import type { OAuthStatus } from "./bindings/OAuthStatus";
 import type { OutgoingMessage } from "./bindings/OutgoingMessage";
 import type { Rule } from "./bindings/Rule";
+import type { SieveState } from "./bindings/SieveState";
 import type { ReminderKind } from "./bindings/ReminderKind";
 import type { ScheduledSend } from "./bindings/ScheduledSend";
 import type { Template } from "./bindings/Template";
@@ -174,6 +176,11 @@ export interface Backend {
   deleteRule(id: number): Promise<void>;
   /** Applique les règles aux conversations récentes de la boîte de réception ayant du courrier non lu ; rend le nombre de conversations traitées. */
   runRulesNow(): Promise<number>;
+  /** Filtres du serveur (Sieve) du compte : notre script est-il actif, un autre l'est-il, quelles règles restent locales. */
+  sieveStatus(accountId: string): Promise<SieveState>;
+  /** Installe les règles du compte sur le serveur (refusé si un autre script est actif). */
+  sieveInstall(accountId: string): Promise<SieveState>;
+  sieveRemove(accountId: string): Promise<SieveState>;
   listTemplates(): Promise<Template[]>;
   /** Un modèle du même nom est remplacé. */
   saveTemplate(template: Omit<Template, "id">): Promise<Template>;
@@ -309,6 +316,9 @@ export const tauriBackend: Backend = {
   saveRule: (rule) => invoke("save_rule", { rule }),
   deleteRule: (id) => invoke("delete_rule", { id }),
   runRulesNow: () => invoke("run_rules_now"),
+  sieveStatus: (accountId) => invoke("sieve_status", { accountId }),
+  sieveInstall: (accountId) => invoke("sieve_install", { accountId }),
+  sieveRemove: (accountId) => invoke("sieve_remove", { accountId }),
   listTemplates: () => invoke("list_templates"),
   saveTemplate: (template) => invoke("save_template", { template }),
   deleteTemplate: (id) => invoke("delete_template", { id }),

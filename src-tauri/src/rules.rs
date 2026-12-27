@@ -37,12 +37,11 @@ impl MoveTo {
             Self::Junk => "junk",
         }
     }
+    pub const ALL: [Self; 3] = [Self::Archive, Self::Trash, Self::Junk];
     fn parse(s: &str) -> Option<Self> {
-        [Self::Archive, Self::Trash, Self::Junk]
-            .into_iter()
-            .find(|m| m.as_str() == s)
+        Self::ALL.into_iter().find(|m| m.as_str() == s)
     }
-    fn destination(self) -> ServerDestination {
+    pub fn destination(self) -> ServerDestination {
         match self {
             Self::Archive => ServerDestination::Archive,
             Self::Trash => ServerDestination::Trash,
@@ -66,6 +65,13 @@ pub struct Rule {
     pub mark_read: bool,
     pub star: bool,
     pub move_to: Option<MoveTo>,
+}
+
+impl Rule {
+    /// Active et visant ce compte (ou tous) : même sélection pour l'application locale et le script Sieve.
+    pub fn applies_to(&self, account_id: &str) -> bool {
+        self.enabled && self.account_id.as_deref().map_or(true, |a| a == account_id)
+    }
 }
 
 type Row = (
@@ -221,7 +227,7 @@ pub async fn apply(
     let rules: Vec<(Rule, SearchSpec)> = list(pool)
         .await?
         .into_iter()
-        .filter(|r| r.enabled && r.account_id.as_deref().map_or(true, |a| a == account_id))
+        .filter(|r| r.applies_to(account_id))
         .map(|r| {
             let spec = parse_search(&r.query);
             (r, spec)

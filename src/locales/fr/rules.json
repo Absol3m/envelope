@@ -32,5 +32,25 @@
   "allAccounts": "Tous les comptes",
   "actions": "Actions",
   "starAction": "Suivre (étoile)",
-  "move": "Déplacer"
+  "move": "Déplacer",
+  "server": {
+    "title": "Filtres sur le serveur",
+    "intro": "Installer les règles sur le serveur (Sieve) pour qu'elles s'appliquent aussi Envelope fermé et sur vos autres appareils. Réinstaller après avoir modifié une règle.",
+    "installed": "Installées sur le serveur",
+    "notInstalled": "Non installées",
+    "checking": "Vérification…",
+    "unavailable": "Indisponible — {{error}}",
+    "otherActive": "Un autre script est actif (« {{name}} ») : il est laissé tel quel",
+    "install": "Installer",
+    "update": "Mettre à jour",
+    "remove": "Retirer",
+    "installedToast": "Règles installées sur le serveur",
+    "removedToast": "Règles retirées du serveur",
+    "failed": "Filtres du serveur — {{error}}",
+    "kept": "Restent locales : {{names}}",
+    "reasons": {
+      "condition": "{{name}} (condition impossible sur le serveur)",
+      "destination": "{{name}} (dossier introuvable)"
+    }
+  }
 }

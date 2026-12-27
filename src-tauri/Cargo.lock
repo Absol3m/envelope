@@ -1924,6 +1924,8 @@ dependencies = [
  "futures",
  "hex",
  "hickory-resolver",
+ "io-managesieve",
+ "io-sasl",
  "keyring",
  "lettre",
  "mail-parser",
@@ -3158,6 +3160,31 @@ checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
 dependencies = [
  "block-padding 0.4.2",
  "hybrid-array",
+]
+
+[[package]]
+name = "io-managesieve"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6840834c87705b95aa4b1009c663fc0c08e4a89a7c6bcde33012d554842629d4"
+dependencies = [
+ "base64 0.23.1",
+ "io-sasl",
+ "log",
+ "secrecy",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "io-sasl"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b74074034a8b5a55a08c4effb9d71c64ecea0617865cdcecde04721ffd877075"
+dependencies = [
+ "log",
+ "secrecy",
+ "thiserror 2.0.24",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -5584,6 +5611,15 @@ dependencies = [
  "der 0.8.3",
  "hybrid-array",
  "subtle",
+ "zeroize",
+]
+
+[[package]]
+name = "secrecy"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e891af845473308773346dc847b2c23ee78fe442e0472ac50e22a18a93d3ae5a"
+dependencies = [
  "zeroize",
 ]
 

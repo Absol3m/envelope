@@ -45,6 +45,32 @@ impl async_imap::Authenticator for XOAuth2 {
     }
 }
 
+/// Connexion TCP bornée dans le temps (IMAP, ManageSieve).
+pub(crate) async fn tcp_connect(host: &str, port: u16) -> Result<TcpStream> {
+    let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect((host, port)))
+        .await
+        .map_err(|_| {
+            AppError::Invalid(msg!(
+                "imap.timeout",
+                "connection timed out: {host}",
+                host = host
+            ))
+        })??;
+    tcp.set_nodelay(true)?;
+    Ok(tcp)
+}
+
+/// Nom présenté et vérifié en TLS.
+pub(crate) fn tls_name(host: &str) -> Result<ServerName<'static>> {
+    ServerName::try_from(host.to_string()).map_err(|e| {
+        AppError::Invalid(msg!(
+            "imap.invalid_host",
+            "invalid host: {detail}",
+            detail = e
+        ))
+    })
+}
+
 pub async fn connect(account: &Account, cred: &Credential) -> Result<ImapSession> {
     connect_with(account, cred, crate::tls::client_config()?).await
 }
@@ -63,26 +89,8 @@ pub(crate) async fn connect_with(
         )));
     }
     let host = account.imap_host.as_str();
-    let tcp = tokio::time::timeout(
-        CONNECT_TIMEOUT,
-        TcpStream::connect((host, account.imap_port as u16)),
-    )
-    .await
-    .map_err(|_| {
-        AppError::Invalid(msg!(
-            "imap.timeout",
-            "connection timed out: {host}",
-            host = host
-        ))
-    })??;
-    tcp.set_nodelay(true)?;
-    let name = ServerName::try_from(host.to_string()).map_err(|e| {
-        AppError::Invalid(msg!(
-            "imap.invalid_host",
-            "invalid host: {detail}",
-            detail = e
-        ))
-    })?;
+    let tcp = tcp_connect(host, account.imap_port as u16).await?;
+    let name = tls_name(host)?;
     let connector = TlsConnector::from(tls);
     let stream: Box<dyn Io> = match security {
         Security::Starttls => {

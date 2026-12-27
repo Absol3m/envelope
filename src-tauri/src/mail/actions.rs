@@ -294,7 +294,7 @@ pub(crate) async fn expunge(session: &mut ImapSession, uids: &str) -> Result<()>
 }
 
 /// Chemin du dossier de destination connu de la synchro, s'il y en a un.
-async fn destination_path(
+pub(crate) async fn destination_path(
     pool: &SqlitePool,
     account_id: &str,
     to: ServerDestination,

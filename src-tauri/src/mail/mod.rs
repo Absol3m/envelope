@@ -41,6 +41,7 @@ pub mod ingest;
 #[cfg(test)]
 mod list_contract;
 pub mod local;
+pub mod managesieve;
 pub mod mbox;
 pub mod mime_util;
 pub mod oauth;
@@ -49,6 +50,7 @@ pub mod rawstore;
 pub mod secrets;
 pub mod sentcopy;
 pub mod sessions;
+pub mod sieve;
 pub mod smtp;
 pub mod sync;
 pub mod unsubscribe;

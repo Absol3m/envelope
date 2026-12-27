@@ -73,6 +73,10 @@ export const setDemoThreads = (threads: MockThread[]) => { T.splice(0, T.length,
 
 const RULES: Rule[] = [{ id: 1, name: "Newsletters", enabled: true, accountId: null, query: "de:newsletter", markRead: true, star: false, moveTo: "archive" }];
 
+/** Comptes dont les règles sont « installées sur le serveur » (Sieve). */
+const SIEVE = new Set<string>();
+const sieveState = (accountId: string) => ({ installed: SIEVE.has(accountId), otherActive: null, kept: [] });
+
 let nextMsg = 1;
 let nextAtt = 1;
 const me = (acct: string) => ({ name: "Alex Morel", address: ACCOUNTS.find((a) => a.id === acct)!.email });
@@ -455,6 +459,9 @@ export const demoBackend: Backend = {
     return delay(undefined, 40);
   },
   runRulesNow: () => delay(0, 200),
+  sieveStatus: (accountId) => delay(sieveState(accountId), 150),
+  sieveInstall: (accountId) => { SIEVE.add(accountId); return delay(sieveState(accountId), 300); },
+  sieveRemove: (accountId) => { SIEVE.delete(accountId); return delay(sieveState(accountId), 200); },
   listTemplates: () => delay([...TEMPLATES].sort((a, b) => a.name.localeCompare(b.name)), 40),
   saveTemplate: (t) => {
     const i = TEMPLATES.findIndex((x) => x.name.toLowerCase() === t.name.trim().toLowerCase());

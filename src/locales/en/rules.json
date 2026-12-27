@@ -32,5 +32,25 @@
   "allAccounts": "All accounts",
   "actions": "Actions",
   "starAction": "Star",
-  "move": "Move"
+  "move": "Move",
+  "server": {
+    "title": "Server filters",
+    "intro": "Install the rules on the server (Sieve) so they also run while Envelope is closed and on your other devices. Reinstall after changing a rule.",
+    "installed": "Installed on the server",
+    "notInstalled": "Not installed",
+    "checking": "Checking…",
+    "unavailable": "Unavailable — {{error}}",
+    "otherActive": "Another script is active (“{{name}}”): it is left as is",
+    "install": "Install",
+    "update": "Update",
+    "remove": "Remove",
+    "installedToast": "Rules installed on the server",
+    "removedToast": "Rules removed from the server",
+    "failed": "Server filters — {{error}}",
+    "kept": "Stays local: {{names}}",
+    "reasons": {
+      "condition": "{{name}} (condition not available on the server)",
+      "destination": "{{name}} (folder not found)"
+    }
+  }
 }

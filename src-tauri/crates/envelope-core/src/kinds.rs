@@ -65,6 +65,21 @@ impl Provider {
         matches!(self, Provider::Gmail)
     }
 
+    /// Le serveur peut offrir ManageSieve (RFC 5804) sur l'hôte IMAP : les grands fournisseurs ne l'ouvrent pas
+    /// (filtres propres à leur interface web) ; ailleurs, seul un essai le dira. (Côté interface : `sieveAccounts`.)
+    pub fn may_offer_sieve(self) -> bool {
+        // Exhaustif : un nouveau fournisseur oblige à décider.
+        match self {
+            Provider::Gmail
+            | Provider::Outlook
+            | Provider::Icloud
+            | Provider::Yahoo
+            | Provider::Fastmail
+            | Provider::Local => false,
+            Provider::Infomaniak | Provider::Ovh | Provider::Gandi | Provider::Generic => true,
+        }
+    }
+
     /// Le serveur range lui-même un message envoyé dans « Envoyés » : y déposer une copie ferait un doublon.
     pub fn files_sent_itself(self) -> bool {
         // Exhaustif : un nouveau fournisseur oblige à décider.

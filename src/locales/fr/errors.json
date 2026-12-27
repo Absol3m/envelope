@@ -208,6 +208,13 @@
       "no_hierarchy": "Ce dossier ne peut pas contenir de sous-dossiers",
       "has_children": "Ce dossier contient des sous-dossiers : supprimez-les d'abord",
       "other_account": "Ce dossier appartient à un autre compte"
+    },
+    "sieve": {
+      "failed": "Filtres du serveur (ManageSieve) : {{detail}}",
+      "unsupported": "Ce fournisseur ne propose pas de filtres sur le serveur (ManageSieve)",
+      "other_active": "Un autre script de filtres est actif sur le serveur (« {{name}} ») : l'installation le remplacerait",
+      "missing_extension": "Le serveur ne prend pas en charge l'extension Sieve « {{ext}} »",
+      "refused": "Filtres du serveur (ManageSieve) : connexion refusée : {{detail}}"
     }
   },
   "load": "Chargement impossible",

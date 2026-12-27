@@ -19,6 +19,7 @@ use crate::mail::pins;
 use crate::mail::secrets::{self, Secret};
 use crate::mail::sentcopy;
 use crate::mail::sessions;
+use crate::mail::sieve;
 use crate::mail::smtp::{self, OutgoingMessage};
 use crate::mail::unsubscribe;
 use crate::picks;
@@ -968,6 +969,31 @@ pub async fn set_thread_starred(
     run_action(&state, thread_id, Action::SetStarred(starred))
         .await
         .map(drop)
+}
+
+/// Filtres du serveur (Sieve) d'un compte : état, installation des règles, retrait.
+#[tauri::command]
+pub async fn sieve_status(
+    state: State<'_, AppState>,
+    account_id: String,
+) -> Result<sieve::SieveState> {
+    sieve::state(&state.db, &account_id).await
+}
+
+#[tauri::command]
+pub async fn sieve_install(
+    state: State<'_, AppState>,
+    account_id: String,
+) -> Result<sieve::SieveState> {
+    sieve::install(&state.db, &account_id).await
+}
+
+#[tauri::command]
+pub async fn sieve_remove(
+    state: State<'_, AppState>,
+    account_id: String,
+) -> Result<sieve::SieveState> {
+    sieve::remove(&state.db, &account_id).await
 }
 
 /// Épingle (en tête de la liste) ou détache ces conversations : réglage local, IMAP n'a pas d'équivalent.

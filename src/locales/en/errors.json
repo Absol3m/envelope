@@ -208,6 +208,13 @@
       "no_hierarchy": "This folder can't contain subfolders",
       "has_children": "This folder contains subfolders: delete them first",
       "other_account": "This folder belongs to another account"
+    },
+    "sieve": {
+      "failed": "Server filters (ManageSieve): {{detail}}",
+      "unsupported": "This provider doesn't offer server filters (ManageSieve)",
+      "other_active": "Another filter script is active on the server (“{{name}}”): installing would replace it",
+      "missing_extension": "The server doesn't support the Sieve extension “{{ext}}”",
+      "refused": "Server filters (ManageSieve): sign-in refused: {{detail}}"
     }
   },
   "load": "Couldn't load",

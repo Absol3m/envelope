@@ -1,6 +1,6 @@
 import { AlarmClock, Archive, FileText, HardDrive, Inbox, Mail, Paperclip, Send, ShieldAlert, Star, Trash2 } from "lucide-react";
 import type { ComponentType } from "react";
-import type { FolderRole, FolderRow } from "./api";
+import type { FolderRole, FolderRow, Provider } from "./api";
 import type { ServerDestination } from "./bindings/ServerDestination";
 import { t } from "./i18n";
 
@@ -135,6 +135,10 @@ export const moveTargets = (folders: readonly FolderRow[], accounts: ReadonlySet
  *  `Provider::has_labels` côté moteur, qui refuse une copie ailleurs. */
 export const labelAccounts = (accounts: readonly { id: string; provider: string }[]): Set<string> =>
   new Set(accounts.filter((a) => a.provider === "gmail").map((a) => a.id));
+/** Comptes dont le serveur peut offrir ManageSieve : même règle que `Provider::may_offer_sieve` côté moteur. */
+const SIEVE_PROVIDERS: ReadonlySet<Provider> = new Set<Provider>(["infomaniak", "ovh", "gandi", "imap"]);
+export const sieveAccounts = <A extends { provider: Provider }>(accounts: readonly A[]): A[] =>
+  accounts.filter((a) => SIEVE_PROVIDERS.has(a.provider));
 /** Libellés proposés pour ces comptes : dossiers personnels du serveur des comptes à libellés. */
 export const labelTargets = (folders: readonly FolderRow[], accountIds: ReadonlySet<string>, labelled: ReadonlySet<string>): FolderRow[] =>
   moveTargets(folders, accountIds).filter((f) => labelled.has(f.accountId));
