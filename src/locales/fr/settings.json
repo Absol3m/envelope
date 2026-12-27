@@ -209,6 +209,7 @@
     "importFailed": "Impossible d'importer le certificat : {{error}}",
     "mine": "Vos certificats",
     "contacts": "Certificats des correspondants",
-    "contactsHint": "Relevés sur les signatures valides des messages ouverts ; servent à chiffrer pour ces personnes."
+    "contactsHint": "Relevés sur les signatures valides des messages ouverts ; servent à chiffrer pour ces personnes.",
+    "protectNeedsPassword": "Sans mot de passe, la clé est gardée seulement dans le trousseau du système."
   }
 }

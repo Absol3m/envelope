@@ -128,6 +128,8 @@ pub async fn import_p12(
     if data.len() > MAX_P12 {
         return Err(invalid_p12());
     }
+    // Sans mot de passe, rien pour protéger la clé (et un mot de passe vide n'est jamais redemandé) : trousseau seul.
+    let protect = protect && !password.is_empty();
     // Calcul (KDF du fichier, analyse) hors de l'exécuteur.
     let (bundle, cert, sealed) = tokio::task::spawn_blocking(move || -> Result<_> {
         let bundle = open_p12(&data, &password)?;

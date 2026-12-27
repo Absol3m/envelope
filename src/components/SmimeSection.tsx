@@ -60,8 +60,8 @@ export function SmimeSection() {
       <form className="mt-3 flex max-w-[560px] flex-col gap-2" onSubmit={(e) => { e.preventDefault(); void pick(); }}>
         <input type="password" autoComplete="off" aria-label={tr("settings:smime.password")} placeholder={tr("settings:smime.password")} value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} />
         <label className="flex items-start gap-2 text-[12px]">
-          <input type="checkbox" checked={protect} onChange={(e) => setProtect(e.target.checked)} className="mt-0.5" />
-          <span>{tr("settings:smime.protect")}</span>
+          <input type="checkbox" checked={protect && password !== ""} disabled={password === ""} onChange={(e) => setProtect(e.target.checked)} className="mt-0.5" />
+          <span>{tr("settings:smime.protect")}{password === "" && <span className="block text-muted">{tr("settings:smime.protectNeedsPassword")}</span>}</span>
         </label>
         <div><button type="submit" disabled={busy} className={btnPrimary}>{tr("settings:smime.import")}</button></div>
       </form>

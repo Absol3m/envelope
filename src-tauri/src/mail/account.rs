@@ -100,7 +100,8 @@ impl Account {
     }
 }
 
-#[cfg(test)]
+/// Aussi dans les builds de développement : les outils de `dev` (essais sans compte réel) s'en servent.
+#[cfg(any(test, debug_assertions))]
 impl Account {
     /// Compte de test : mot de passe, serveurs `i` / `s` en TLS, aucun alias ; les essais ajustent ce qui compte
     /// (`Account { imap_port: 143, ..Account::fixture() }`).

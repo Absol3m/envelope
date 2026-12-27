@@ -209,6 +209,7 @@
     "importFailed": "Couldn't import the certificate: {{error}}",
     "mine": "Your certificates",
     "contacts": "Correspondents' certificates",
-    "contactsHint": "Learned from valid signatures in messages you opened; used to encrypt to these people."
+    "contactsHint": "Learned from valid signatures in messages you opened; used to encrypt to these people.",
+    "protectNeedsPassword": "Without a password, the key is kept in the system keychain only."
   }
 }

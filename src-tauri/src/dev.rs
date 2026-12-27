@@ -598,3 +598,194 @@ pub async fn smtp_check(data_dir: &Path) -> Result<()> {
     let cred = account::resolve_credential(&acct).await?;
     smtp::test(&acct, &cred).await
 }
+
+/// Essai S/MIME de bout en bout avec un vrai fichier PKCS#12 et le **vrai trousseau du système** (ce que l'interface
+/// fait, sans le sélecteur de fichier) : import (clé en clair puis protégée par le mot de passe), signature et
+/// chiffrement d'un message à soi-même, relecture par le chemin de l'application (`smime::inspect_raw` : clé lue dans le
+/// trousseau, mot de passe redemandé), puis suppression (trousseau compris). Chaque étape est affichée à mesure ; les
+/// messages produits sont écrits dans `out_dir` pour être relus par OpenSSL. `incoming` : message chiffré pour ce
+/// certificat par un autre outil, à déchiffrer. `with_chain` : le fichier contient la chaîne jusqu'à la racine (sinon,
+/// comme un export du Trousseau macOS, la signature ne peut qu'être « non fiable »). Une erreur (le refus d'un import
+/// compris, avec son code) si une étape ne donne pas le résultat attendu.
+pub async fn smime_p12_check(
+    p12: &Path,
+    password: &str,
+    out_dir: &Path,
+    incoming: Option<&Path>,
+    with_chain: bool,
+) -> Result<()> {
+    use crate::mail::smtp::{OutgoingMessage, SealTech};
+    use crate::openpgp::DecryptError;
+    use crate::smime::{inspect_raw, SmimeState};
+
+    fn fail(what: String) -> AppError {
+        AppError::Invalid(what.into())
+    }
+    std::fs::create_dir_all(out_dir)?;
+    let db = out_dir.join("check.db");
+    let _ = std::fs::remove_file(&db);
+    let pool = crate::db::init(&db).await?;
+    let data = std::fs::read(p12)?;
+
+    for protect in [false, true] {
+        let mode = if protect { "protégée" } else { "trousseau" };
+        crate::pgp_store::forget_passphrases();
+        let info =
+            crate::smime_store::import_p12(&pool, data.clone(), password.into(), protect).await?;
+        let key_state = if info.protected {
+            "protégée"
+        } else {
+            "en clair"
+        };
+        println!(
+            "  [{mode}] importé : {} ({}), clé {key_state}",
+            info.emails.join(", "),
+            info.subject
+        );
+        let Some(email) = info.emails.first().cloned() else {
+            crate::smime_store::delete(&pool, &info.fingerprint).await?;
+            return Err(fail(
+                "pas d'adresse dans le certificat : rien à signer".into(),
+            ));
+        };
+        // Ancre de confiance : la racine jointe au fichier (une autorité d'essai, absente du système).
+        let own = crate::smime_store::own_cert(&pool, &email, false, None)
+            .await?
+            .ok_or_else(|| fail("certificat introuvable après import".into()))?;
+        if own.chain.is_empty() == with_chain {
+            return Err(fail(format!(
+                "chaîne importée : {} certificat(s), contraire à l'attendu",
+                own.chain.len()
+            )));
+        }
+        let anchors: Vec<_> = own
+            .chain
+            .last()
+            .and_then(|c| der::Encode::to_der(c).ok())
+            .and_then(|d| crate::smime::anchor_of(&d))
+            .into_iter()
+            .collect();
+        let roots = move || anchors.clone();
+        let expected = if with_chain {
+            SmimeState::Valid
+        } else {
+            SmimeState::Untrusted
+        };
+
+        let account = crate::mail::account::Account {
+            email: email.clone(),
+            ..crate::mail::account::Account::fixture()
+        };
+        let marker = format!("Essai S/MIME {mode} : accentué é à ç");
+        for (name, sign, encrypt) in [
+            ("signed", true, false),
+            ("encrypted", false, true),
+            ("signed_encrypted", true, true),
+        ] {
+            let tag = format!("[{mode}] {name}");
+            let message = OutgoingMessage {
+                to: vec![email.clone()],
+                cc: vec![],
+                bcc: vec![],
+                subject: "Essai S/MIME".into(),
+                body_text: marker.clone(),
+                body_html: Some(format!("<p>{marker}</p>")),
+                in_reply_to: None,
+                references: vec![],
+                attachments: vec![],
+                draft_id: None,
+                from_email: None,
+                sign,
+                encrypt,
+                technology: SealTech::Smime,
+            };
+            let prepare = |pw| crate::smime_send::prepare(&pool, &account, &message, pw);
+            crate::pgp_store::forget_passphrases();
+            let built = match prepare(None).await {
+                Err(AppError::Invalid(m))
+                    if m.code == "smime.password_required" && info.protected =>
+                {
+                    if prepare(Some("faux")).await.is_ok() {
+                        return Err(fail(format!(
+                            "{tag} : un mauvais mot de passe a ouvert la clé"
+                        )));
+                    }
+                    println!("  {tag} : mot de passe demandé, mauvais mot de passe refusé");
+                    prepare(Some(password)).await?
+                }
+                Ok(_) if info.protected && sign => {
+                    return Err(fail(format!(
+                        "{tag} : clé protégée utilisée sans mot de passe"
+                    )))
+                }
+                other => other?,
+            };
+            let raw = built.formatted();
+            std::fs::write(out_dir.join(format!("{mode}_{name}.eml")), &raw)?;
+
+            // Relecture comme à l'ouverture : mot de passe oublié d'abord, clé lue dans le trousseau.
+            crate::pgp_store::forget_passphrases();
+            let mut read = inspect_raw(&pool, raw.clone(), roots.clone(), None)
+                .await?
+                .ok_or_else(|| fail(format!("{tag} : pas reconnu comme S/MIME")))?;
+            if encrypt && info.protected {
+                if read.error != Some(DecryptError::Passphrase) {
+                    return Err(fail(format!(
+                        "{tag} : clé protégée ouverte sans mot de passe"
+                    )));
+                }
+                read = inspect_raw(&pool, raw, roots.clone(), Some(password))
+                    .await?
+                    .ok_or_else(|| fail(format!("{tag} : pas reconnu comme S/MIME")))?;
+            }
+            let body_ok = !encrypt
+                || read
+                    .body_text
+                    .as_deref()
+                    .is_some_and(|b| b.contains(&marker));
+            let state = read.signature.as_ref().map(|s| s.state);
+            println!(
+                "  {tag} : chiffré={} déchiffré={} signature={state:?}",
+                read.encrypted,
+                body_ok && read.error.is_none()
+            );
+            if read.error.is_some() || !body_ok || (sign && state != Some(expected)) {
+                return Err(fail(format!(
+                    "{tag} : relecture incorrecte ({:?})",
+                    read.error
+                )));
+            }
+        }
+
+        if let Some(path) = incoming {
+            let r = inspect_raw(&pool, std::fs::read(path)?, Vec::new, Some(password))
+                .await?
+                .filter(|r| r.encrypted && r.error.is_none())
+                .ok_or_else(|| {
+                    fail(format!(
+                        "[{mode}] message chiffré par OpenSSL non déchiffré"
+                    ))
+                })?;
+            let first = r.body_text.unwrap_or_default();
+            println!(
+                "  [{mode}] message chiffré par OpenSSL : déchiffré ({})",
+                first.lines().next().unwrap_or_default()
+            );
+        }
+
+        crate::smime_store::delete(&pool, &info.fingerprint).await?;
+        let left = crate::mail::secrets::load_key_secret(
+            crate::mail::secrets::KeyKind::Smime,
+            &info.fingerprint,
+        )
+        .await?;
+        if left.is_some() {
+            return Err(fail(
+                "clé restée dans le trousseau après suppression".into(),
+            ));
+        }
+        println!("  [{mode}] supprimé, plus rien dans le trousseau");
+    }
+    pool.close().await;
+    Ok(())
+}

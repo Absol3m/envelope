@@ -169,13 +169,16 @@ pub fn system_roots() -> &'static [TrustAnchor<'static>] {
         rustls_native_certs::load_native_certs()
             .certs
             .iter()
-            .filter_map(|c| {
-                webpki::anchor_from_trusted_cert(c)
-                    .ok()
-                    .map(|a| a.to_owned())
-            })
+            .filter_map(|c| anchor_of(c))
             .collect()
     })
+}
+
+/// Ancre de confiance tirée d'un certificat d'autorité (DER).
+pub fn anchor_of(der: &[u8]) -> Option<TrustAnchor<'static>> {
+    webpki::anchor_from_trusted_cert(&CertificateDer::from(der))
+        .ok()
+        .map(|a| a.to_owned())
 }
 
 /// Ce que l'on sait du message : expéditeur(s) de `From` et date de `Date:`.
@@ -706,10 +709,26 @@ pub async fn inspect(
     message_id: i64,
     passphrase: Option<&str>,
 ) -> crate::error::Result<Option<SmimeInspection>> {
-    let Some(raw) = crate::mail::rawstore::of_message(pool, raw_dir, message_id).await? else {
-        return Ok(None);
-    };
-    let step = tokio::task::spawn_blocking(move || analyse(&raw, system_roots, UnixTime::now()))
+    match crate::mail::rawstore::of_message(pool, raw_dir, message_id).await? {
+        Some(raw) => inspect_raw(pool, raw, system_roots, passphrase).await,
+        None => Ok(None),
+    }
+}
+
+/// `inspect` sur un message brut, avec ces autorités de confiance (celles du système dans l'application ; une autorité
+/// d'essai dans `dev::smime_p12_check`).
+pub async fn inspect_raw<R, A>(
+    pool: &sqlx::SqlitePool,
+    raw: Vec<u8>,
+    roots: R,
+    passphrase: Option<&str>,
+) -> crate::error::Result<Option<SmimeInspection>>
+where
+    R: Fn() -> A + Clone + Send + 'static,
+    A: AsRef<[TrustAnchor<'static>]>,
+{
+    let first = roots.clone();
+    let step = tokio::task::spawn_blocking(move || analyse(&raw, first, UnixTime::now()))
         .await
         .map_err(interrupted)?;
     let inspection = match step {
@@ -724,7 +743,7 @@ pub async fn inspect(
             let keys = crate::smime_store::own_keys(pool, passphrase, &recipients).await?;
             Some(
                 tokio::task::spawn_blocking(move || {
-                    open_encrypted(&cms, &keys, &envelope, system_roots, UnixTime::now())
+                    open_encrypted(&cms, &keys, &envelope, roots, UnixTime::now())
                 })
                 .await
                 .map_err(interrupted)?,
@@ -764,8 +783,7 @@ pub(crate) mod testkit {
                 .decode(&b64)
                 .unwrap()
         };
-        let cert = CertificateDer::from(der);
-        vec![webpki::anchor_from_trusted_cert(&cert).unwrap().to_owned()]
+        vec![anchor_of(&der).unwrap()]
     }
 
     /// Certificat d'alice@example.org, sa chaîne et sa clé (fichier PKCS#12 de test).
