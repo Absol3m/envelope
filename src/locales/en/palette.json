@@ -15,5 +15,8 @@
   "agent": "AI agent (MCP server)",
   "moveTo": "Move to",
   "moveToEllipsis": "Move to folder…",
-  "moveToPlaceholder": "Move to which folder?"
+  "moveToPlaceholder": "Move to which folder?",
+  "label": "Labels",
+  "labelEllipsis": "Add label…",
+  "labelPlaceholder": "Which label?"
 }

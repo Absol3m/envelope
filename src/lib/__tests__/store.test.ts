@@ -150,6 +150,23 @@ describe("store (boîte de démonstration)", () => {
     expect(s.toasts[0].message).toBe("Conversation déplacée vers 2026");
   });
 
+  it("ajouter un libellé : la conversation reste affichée, seules celles du compte sont copiées", async () => {
+    await boot();
+    const list = visibleThreads(useMail.getState());
+    const mine = list[0];
+    const other = list.find((t) => t.accountId !== mine.accountId)!;
+    const label = { id: 9002, accountId: mine.accountId, path: "Factures", name: "Factures", role: null, unreadCount: 0, totalCount: 0, parentId: null };
+    useMail.setState((s) => ({ folders: [...s.folders, label] }));
+    const spy = vi.spyOn(demoBackend, "copyThreadToFolder").mockResolvedValue(undefined);
+    useMail.getState().addLabel([mine.id, other.id], label.id);
+    await tick(100);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith(mine.id, expect.any(Number), label.id);
+    const s = useMail.getState();
+    expect(s.threads.some((t) => t.id === mine.id)).toBe(true);
+    expect(s.toasts[0].message).toBe("Libellé Factures ajouté");
+  });
+
   it("une sélection d'une seule conversation redevient la conversation ouverte", async () => {
     await boot();
     const [a, b] = visibleThreads(useMail.getState());

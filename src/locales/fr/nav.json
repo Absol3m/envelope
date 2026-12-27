@@ -52,6 +52,12 @@
       "doneMany": "{{count}} conversations déplacées vers {{name}}",
       "already": "Rien à déplacer : déjà dans {{name}}, ou d'un autre compte.",
       "failed": "Impossible de déplacer vers {{name}}"
+    },
+    "label": {
+      "done": "Libellé {{name}} ajouté",
+      "doneMany": "Libellé {{name}} ajouté à {{count}} conversations",
+      "already": "Rien à étiqueter : déjà dans {{name}}, ou d'un autre compte.",
+      "failed": "Impossible d'ajouter le libellé {{name}}"
     }
   },
   "settings": {

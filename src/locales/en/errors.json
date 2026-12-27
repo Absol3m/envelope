@@ -97,7 +97,8 @@
       "already_in_folder": "The conversation is already in this folder",
       "only_trash_spam": "Only trash and spam can be emptied",
       "folder_other_account": "A conversation can only be moved to a folder of its own account.",
-      "local_source": "A conversation stored on this computer can only go to another local folder."
+      "local_source": "A conversation stored on this computer can only go to another local folder.",
+      "no_labels": "Only Gmail accounts have labels"
     },
     "draft": {
       "id_missing": "Draft identifier missing",

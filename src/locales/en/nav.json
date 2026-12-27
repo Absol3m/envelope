@@ -52,6 +52,12 @@
       "doneMany": "{{count}} conversations moved to {{name}}",
       "already": "Nothing to move: already in {{name}}, or from another account.",
       "failed": "Couldn't move to {{name}}"
+    },
+    "label": {
+      "done": "Label {{name}} added",
+      "doneMany": "Label {{name}} added to {{count}} conversations",
+      "already": "Nothing to label: already in {{name}}, or not from this account.",
+      "failed": "Couldn't add the label {{name}}"
     }
   },
   "settings": {

@@ -59,6 +59,12 @@ impl Provider {
         }
     }
 
+    /// Les dossiers personnels sont des libellés : y copier un message l'étiquette sans le dupliquer (Gmail).
+    /// Ailleurs, une copie serait un second exemplaire. (Côté interface : `labelAccounts`, `views.ts`.)
+    pub fn has_labels(self) -> bool {
+        matches!(self, Provider::Gmail)
+    }
+
     /// Le serveur range lui-même un message envoyé dans « Envoyés » : y déposer une copie ferait un doublon.
     pub fn files_sent_itself(self) -> bool {
         // Exhaustif : un nouveau fournisseur oblige à décider.

@@ -272,6 +272,7 @@ pub fn run() {
             commands::set_thread_starred,
             commands::move_thread,
             commands::move_thread_to_folder,
+            commands::copy_thread_to_folder,
             commands::delete_thread,
             commands::archive_local,
             commands::export_folder,

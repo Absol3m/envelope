@@ -97,7 +97,8 @@
       "already_in_folder": "La conversation est déjà dans ce dossier",
       "only_trash_spam": "Seuls la corbeille et le spam peuvent être vidés",
       "folder_other_account": "Une conversation ne peut être déplacée que vers un dossier de son propre compte.",
-      "local_source": "Une conversation gardée sur cet ordinateur ne peut aller que dans un autre dossier local."
+      "local_source": "Une conversation gardée sur cet ordinateur ne peut aller que dans un autre dossier local.",
+      "no_labels": "Seuls les comptes Gmail ont des libellés"
     },
     "draft": {
       "id_missing": "Identifiant de brouillon manquant",

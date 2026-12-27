@@ -1,10 +1,11 @@
 import { Command } from "cmdk";
-import { Bot, Download, Folder, FolderInput, Forward, HardDrive, Inbox, Keyboard, Lock, Mail, MailOpen, Monitor, Moon, PenSquare, RefreshCw, Reply, ReplyAll, Search, Settings, Star, Sun, Trash2, Undo2 } from "lucide-react";
+import { Bot, Download, Folder, FolderInput, Forward, HardDrive, Inbox, Keyboard, Lock, Mail, MailOpen, Monitor, Moon, PenSquare, RefreshCw, Reply, ReplyAll, Search, Settings, Star, Sun, Tag, Trash2, Undo2 } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { useState } from "react";
+import type { FolderRow } from "@/lib/api";
 import { useComposer } from "@/lib/composer";
-import { actionView, selectionIds, useMail } from "@/lib/store";
-import { DESTINATIONS, destinationsFor, isPurgeView, LOCAL_ACCOUNT, moveTargets, NAV_MAILBOXES, NAV_SMART } from "@/lib/views";
+import { actionView, selectionIds, useMail, type PaletteMode } from "@/lib/store";
+import { DESTINATIONS, destinationsFor, isPurgeView, labelAccounts, labelTargets, LOCAL_ACCOUNT, moveTargets, NAV_MAILBOXES, NAV_SMART } from "@/lib/views";
 import { Kbd } from "./ui/primitives";
 import { keys, settingsLabel } from "@/lib/platform";
 import { t as tr } from "@/lib/i18n";
@@ -35,29 +36,35 @@ export function Palette() {
   const anyUnread = picked.some((x) => x.unreadCount > 0);
   const anyUnstarred = picked.some((x) => !x.isStarred);
   // Calculé seulement palette ouverte : elle reste montée et relit tout le store.
-  const folders = s.paletteOpen && picked.length > 0 ? moveTargets(s.folders, new Set(picked.map((x) => x.accountId))) : [];
-  const moveTo = () => {
-    const heading = tr("palette:moveTo");
-    return (
-      <Command.Group heading={heading}>
-        {folders.map((f) => {
-          const local = f.accountId === LOCAL_ACCOUNT;
-          return (
-            <Item key={f.id} icon={local ? HardDrive : Folder} value={`${heading} ${f.path} ${f.id}`} onSelect={run(() => s.moveToFolder(ids, f.id))}>
-              {local ? f.name : f.path}
-            </Item>
-          );
-        })}
-      </Command.Group>
-    );
+  const accountIds = s.paletteOpen && picked.length > 0 ? new Set(picked.map((x) => x.accountId)) : null;
+  const folders = accountIds ? moveTargets(s.folders, accountIds) : [];
+  const labels = accountIds ? labelTargets(s.folders, accountIds, labelAccounts(s.accounts)) : [];
+  /** Modes « choisir un dossier » : titre, invite, dossiers proposés et action. */
+  const pickers: Record<Exclude<PaletteMode, "commands">, { heading: string; placeholder: string; list: FolderRow[]; pick(folderId: number): void }> = {
+    move: { heading: tr("palette:moveTo"), placeholder: tr("palette:moveToPlaceholder"), list: folders, pick: (id) => s.moveToFolder(ids, id) },
+    label: { heading: tr("palette:label"), placeholder: tr("palette:labelPlaceholder"), list: labels, pick: (id) => s.addLabel(ids, id) },
   };
+  const picker = s.paletteMode === "commands" ? null : pickers[s.paletteMode];
+  const openMode = (m: Exclude<PaletteMode, "commands">) => () => { setText(""); s.setPalette(true, m); };
 
   return (
     <Command.Dialog open={s.paletteOpen} onOpenChange={(o) => (o ? s.setPalette(true) : close())} label={tr("reader:palette")} loop>
-      <Command.Input value={text} onValueChange={setText} placeholder={s.paletteMode === "move" ? tr("palette:moveToPlaceholder") : tr("palette:placeholder")} />
+      <Command.Input value={text} onValueChange={setText} placeholder={picker?.placeholder ?? tr("palette:placeholder")} />
       <Command.List>
         <Command.Empty>{tr("palette:empty")}</Command.Empty>
-        {s.paletteMode === "move" ? moveTo() : (<>
+        {picker ? (
+          // Un dossier du serveur s'affiche par son chemin (les homonymes de deux parents se distinguent).
+          <Command.Group heading={picker.heading}>
+            {picker.list.map((f) => {
+              const local = f.accountId === LOCAL_ACCOUNT;
+              return (
+                <Item key={f.id} icon={local ? HardDrive : Folder} value={`${picker.heading} ${f.path} ${f.id}`} onSelect={run(() => picker.pick(f.id))}>
+                  {local ? f.name : f.path}
+                </Item>
+              );
+            })}
+          </Command.Group>
+        ) : (<>
 
         {text.trim() && (
           <Command.Group heading={tr("list:search")}>
@@ -73,7 +80,8 @@ export function Palette() {
             {isPurgeView(actionView(s, ids)) && <Item icon={Trash2} hint={["⌫"]} onSelect={run(() => void s.deleteForever(ids))}>{tr("topbar:deleteForever")}</Item>}
             <Item icon={Star} hint={["S"]} onSelect={run(() => s.toggleStar(ids))}>{anyUnstarred ? tr("topbar:star") : tr("topbar:unstar")}</Item>
             <Item icon={anyUnread ? MailOpen : Mail} hint={["U"]} onSelect={run(() => s.toggleRead(ids))}>{anyUnread ? tr("topbar:markRead") : tr("topbar:markUnread")}</Item>
-            {folders.length > 0 && <Item icon={FolderInput} hint={["V"]} onSelect={() => { setText(""); s.setPalette(true, "move"); }}>{tr("palette:moveToEllipsis")}</Item>}
+            {folders.length > 0 && <Item icon={FolderInput} hint={["V"]} onSelect={openMode("move")}>{tr("palette:moveToEllipsis")}</Item>}
+            {labels.length > 0 && <Item icon={Tag} hint={["L"]} onSelect={openMode("label")}>{tr("palette:labelEllipsis")}</Item>}
           </Command.Group>
         )}
 

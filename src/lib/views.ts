@@ -95,6 +95,8 @@ class Texts implements MoveTexts {
 
 /** Vers un dossier choisi par son nom (dossiers personnels du serveur). */
 export const folderMove = (name: string): MoveTexts => new Texts("nav:moves.folder", { name });
+/** Libellé Gmail ajouté (copie dans le dossier du libellé). */
+export const labelAdd = (name: string): MoveTexts => new Texts("nav:moves.label", { name });
 
 class DestinationInfo extends Texts {
   constructor(id: Destination, readonly icon: NavItem["icon"], readonly key: string) { super(`nav:moves.${id}`); }
@@ -129,6 +131,13 @@ export function destinationsFor(view: View): Destination[] {
  *  (IMAP ne déplace pas d'un compte à l'autre) et les dossiers locaux. */
 export const moveTargets = (folders: readonly FolderRow[], accounts: ReadonlySet<string>): FolderRow[] =>
   folders.filter((f) => f.accountId === LOCAL_ACCOUNT || (f.role === null && accounts.has(f.accountId)));
+/** Comptes dont les dossiers personnels sont des libellés (y copier étiquette sans dupliquer) : Gmail. Même règle que
+ *  `Provider::has_labels` côté moteur, qui refuse une copie ailleurs. */
+export const labelAccounts = (accounts: readonly { id: string; provider: string }[]): Set<string> =>
+  new Set(accounts.filter((a) => a.provider === "gmail").map((a) => a.id));
+/** Libellés proposés pour ces comptes : dossiers personnels du serveur des comptes à libellés. */
+export const labelTargets = (folders: readonly FolderRow[], accountIds: ReadonlySet<string>, labelled: ReadonlySet<string>): FolderRow[] =>
+  moveTargets(folders, accountIds).filter((f) => labelled.has(f.accountId));
 const DESTINATIONS_BY_PLACE = new Map<Role | null, Destination[]>();
 const NO_DESTINATIONS: Destination[] = [];
 

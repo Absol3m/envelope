@@ -23,11 +23,27 @@ pub enum Action {
         folder_id: i64,
         to: MoveTarget,
     },
+    /// Copie les messages de la conversation présents dans ce dossier vers un autre dossier du même compte, sans les
+    /// retirer : sur Gmail, c'est ajouter un libellé (la conversation reste dans la boîte de réception).
+    Copy {
+        folder_id: i64,
+        to: i64,
+    },
     /// Supprime définitivement les messages de la conversation présents dans ce dossier, qui doit
     /// être la corbeille ou le spam (aucune autre boîte n'est supprimable d'un geste).
     Delete {
         folder_id: i64,
     },
+}
+
+impl Action {
+    /// Dossier d'où partent les messages, pour un déplacement ou une copie.
+    pub fn source_folder(&self) -> Option<i64> {
+        match *self {
+            Self::Move { folder_id, .. } | Self::Copy { folder_id, .. } => Some(folder_id),
+            Self::SetRead(_) | Self::SetStarred(_) | Self::Delete { .. } => None,
+        }
+    }
 }
 
 /// Dossier de destination d'un déplacement, désigné par son rôle (les chemins varient selon le
@@ -100,7 +116,9 @@ async fn targets(pool: &SqlitePool, thread_id: i64, action: Action) -> Result<Ve
     match action {
         Action::SetRead(read) => qb.push(" AND m.is_read <> ").push_bind(read),
         Action::SetStarred(on) => qb.push(" AND m.is_starred <> ").push_bind(on),
-        Action::Move { folder_id, .. } => qb.push(" AND m.folder_id = ").push_bind(folder_id),
+        Action::Move { folder_id, .. } | Action::Copy { folder_id, .. } => {
+            qb.push(" AND m.folder_id = ").push_bind(folder_id)
+        }
         Action::Delete { folder_id } => qb
             .push(" AND f.role IN (")
             .push_bind(FolderRole::Trash)
@@ -202,16 +220,26 @@ async fn propagate(
                 },
                 MoveTarget::Folder(id) => folder_path(pool, account_id, id).await?,
             };
-            // Gmail : « Archives » est « Tous les messages » ; déplacer un message vers son propre
-            // dossier le copierait puis l'effacerait.
-            if dest == path {
-                return Err(AppError::Invalid(msg!(
-                    "actions.already_in_folder",
-                    "the conversation is already in this folder"
-                )));
-            }
+            ensure_elsewhere(&dest, path)?;
             move_to(session, uids, &dest).await?;
         }
+        Action::Copy { to, .. } => {
+            let dest = folder_path(pool, account_id, to).await?;
+            ensure_elsewhere(&dest, path)?;
+            session.uid_copy(uids, &dest).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Gmail : « Archives » est « Tous les messages » ; déplacer un message vers son propre dossier le copierait puis
+/// l'effacerait, l'y copier n'aurait pas de sens.
+fn ensure_elsewhere(dest: &str, path: &str) -> Result<()> {
+    if dest == path {
+        return Err(AppError::Invalid(msg!(
+            "actions.already_in_folder",
+            "the conversation is already in this folder"
+        )));
     }
     Ok(())
 }
@@ -318,6 +346,8 @@ async fn apply_local(
                     .bind(on)
                     .bind(t.id)
             }
+            // Une copie ne change rien aux messages d'origine ; elle apparaîtra dans son dossier à la synchro.
+            Action::Copy { .. } => continue,
             Action::Move { .. } | Action::Delete { .. } => {
                 sqlx::query("DELETE FROM messages WHERE id = ?").bind(t.id)
             }
@@ -576,6 +606,64 @@ mod tests {
             .unwrap();
         assert_eq!(session.select("INBOX").await.unwrap().exists, 0);
         assert_eq!(session.select("Projets/2026").await.unwrap().exists, 1);
+    }
+
+    /// Copier (libellé Gmail) : le message reste dans INBOX, un exemplaire arrive dans le dossier choisi.
+    #[tokio::test]
+    #[ignore = "demande un serveur IMAP : ENVELOPE_TEST_IMAP=hôte:port (scripts/imap-test-server.sh)"]
+    async fn copie_vers_un_dossier_sur_serveur_reel() {
+        let mut session = imap::test_session().await;
+        let (pool, inbox) = setup().await;
+        sqlx::query(
+            "INSERT INTO folders (id,account_id,path,name) VALUES (2,'a','Factures','Factures')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        session.create("Factures").await.unwrap();
+        session
+            .append(
+                "INBOX",
+                None,
+                None,
+                b"From: a@x.fr\r\nSubject: S\r\n\r\ncorps",
+            )
+            .await
+            .unwrap();
+        let copy = Action::Copy {
+            folder_id: inbox,
+            to: 2,
+        };
+        propagate(&mut session, &pool, "a", "INBOX", "1", copy)
+            .await
+            .unwrap();
+        assert_eq!(session.select("INBOX").await.unwrap().exists, 1);
+        assert_eq!(session.select("Factures").await.unwrap().exists, 1);
+        let same = Action::Copy {
+            folder_id: inbox,
+            to: inbox,
+        };
+        assert!(propagate(&mut session, &pool, "a", "INBOX", "1", same)
+            .await
+            .is_err()); // déjà dans ce dossier
+    }
+
+    /// Une copie ne retire rien de la base : les messages d'origine restent, la copie viendra de la synchro.
+    #[tokio::test]
+    async fn copy_keeps_local_rows() {
+        let (pool, inbox) = setup().await;
+        let copy = Action::Copy {
+            folder_id: inbox,
+            to: 2,
+        };
+        let t = targets(&pool, 1, copy).await.unwrap();
+        assert_eq!(t.len(), 2);
+        apply_local(&pool, 1, &t, copy).await.unwrap();
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE folder_id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(n, 2);
     }
 
     #[tokio::test]

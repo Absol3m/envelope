@@ -6,14 +6,14 @@ import { pref } from "./pref";
 import { demoBackend } from "./mock";
 import { isTauri, tauriBackend, type Account, type Backend, type FolderRow, type LockStatus, type ReminderKind, type ScheduledSend, type ThreadDetail, type ThreadQuery, type ThreadSummary } from "./api";
 import { categorize, type Category } from "./categories";
-import { DESTINATIONS, folderMove, isEmptiableView, isInboxView, isPurgeView, LOCAL_ACCOUNT, placeOf, type Destination, type MoveTexts, type View } from "./views";
+import { DESTINATIONS, folderMove, isEmptiableView, isInboxView, isPurgeView, labelAdd, LOCAL_ACCOUNT, placeOf, type Destination, type MoveTexts, type View } from "./views";
 import { t as tr } from "./i18n";
 
 export type { View };
 
 export type SettingsTab = "accounts" | "rules" | "security" | "agent" | "appearance" | "shortcuts" | "about";
 export type Density = "comfortable" | "compact";
-export type PaletteMode = "commands" | "move";
+export type PaletteMode = "commands" | "move" | "label";
 
 export interface Toast {
   id: number;
@@ -120,6 +120,8 @@ interface State {
   moveTo(ids: Ids, to: Destination, targetFolderId?: number): void;
   /** Vers un dossier précis : du serveur (même compte que la conversation) ou local. */
   moveToFolder(ids: Ids, folderId: number): void;
+  /** Ajoute le libellé (dossier d'un compte Gmail) sans retirer la conversation de là où elle est. */
+  addLabel(ids: Ids, folderId: number): void;
   /** Suppression définitive depuis la corbeille ou le spam, après confirmation. */
   deleteForever(ids: Ids): Promise<void>;
   /** Vide la corbeille ou le spam affiché (tous les comptes de la vue), après confirmation. */
@@ -151,6 +153,15 @@ function sourceFolder(s: Pick<State, "view" | "folders" | "query">, thread: Thre
   return s.folders.find((f) => (v.kind === "folder" ? f.id === v.folderId : f.accountId === thread.accountId && f.role === role));
 }
 
+/** Conversations à déplacer ou copier vers `folder` : IMAP n'agit qu'à l'intérieur d'un compte, celles d'un autre
+ *  compte (et celles qui y sont déjà) restent où elles sont. */
+function sameAccountMoves(s: Pick<State, "view" | "folders" | "query" | "threads">, ids: Ids, folder: FolderRow) {
+  return toIds(ids).flatMap((id) => {
+    const thread = s.threads.find((t) => t.id === id);
+    const from = thread && thread.accountId === folder.accountId ? sourceFolder(s, thread) : undefined;
+    return from && from.id !== folder.id ? [{ id, from: from.id }] : [];
+  });
+}
 
 /** Vue qui détermine les actions possibles sur ces conversations : en recherche, le dossier de la première. */
 export function actionView(s: Pick<State, "view" | "query" | "threads" | "folders">, ids: readonly number[]): View {
@@ -250,13 +261,14 @@ export const useMail = create<State>((set, get) => {
   const fail = (message: string, e: unknown) => get().toast({ message: `${message} — ${String(e)}`, tone: "error", duration: 6000 });
   /** Déplacement d'un lot : masqué aussitôt, exécuté tout de suite, remis en place en cas d'échec. */
   type Move = { id: number; from: number };
-  const runMoves = (moves: Move[], texts: MoveTexts, run: (m: Move) => Promise<unknown>) => {
+  /** `keep` : les conversations restent où elles sont (copie, libellé) : rien à masquer ni à retirer de la liste. */
+  const runMoves = (moves: Move[], texts: MoveTexts, run: (m: Move) => Promise<unknown>, keep = false) => {
     if (moves.length === 0) return get().toast({ message: texts.already });
-    hideAndAdvance(moves.map((m) => m.id));
+    if (!keep) hideAndAdvance(moves.map((m) => m.id));
     void settleBatch(moves, run).then(({ done, failed, reason }) => {
-      setHidden(failed.map((m) => m.id), false);
+      if (!keep) setHidden(failed.map((m) => m.id), false);
       if (done.length > 0) {
-        dropThreads(done.map((m) => m.id));
+        if (!keep) dropThreads(done.map((m) => m.id));
         get().toast({ message: done.length === 1 ? texts.done : texts.doneMany(done.length) });
       }
       if (failed.length > 0) fail(texts.failed, reason);
@@ -567,13 +579,15 @@ export const useMail = create<State>((set, get) => {
       const folder = s.folders.find((f) => f.id === folderId);
       if (!folder) return;
       if (folder.accountId === LOCAL_ACCOUNT) return s.moveTo(ids, "local", folderId);
-      // IMAP ne déplace qu'à l'intérieur d'un compte : les conversations d'un autre compte restent où elles sont.
-      const moves = toIds(ids).flatMap((id) => {
-        const thread = s.threads.find((t) => t.id === id);
-        const from = thread && thread.accountId === folder.accountId ? sourceFolder(s, thread) : undefined;
-        return from && from.id !== folderId ? [{ id, from: from.id }] : [];
-      });
-      runMoves(moves, folderMove(folder.name), (m) => get().backend.moveThreadToFolder(m.id, m.from, folderId));
+      runMoves(sameAccountMoves(s, ids, folder), folderMove(folder.name), (m) => get().backend.moveThreadToFolder(m.id, m.from, folderId));
+    },
+
+    addLabel(ids, folderId) {
+      const s = get();
+      const folder = s.folders.find((f) => f.id === folderId);
+      if (!folder) return;
+      // La conversation reste affichée ; la copie apparaît dans le libellé à la synchro.
+      runMoves(sameAccountMoves(s, ids, folder), labelAdd(folder.name), (m) => get().backend.copyThreadToFolder(m.id, m.from, folderId), true);
     },
 
     async deleteForever(ids) {

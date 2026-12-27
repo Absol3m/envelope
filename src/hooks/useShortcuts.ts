@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useComposer } from "@/lib/composer";
 import { actionView, selectionIds, useMail } from "@/lib/store";
-import { DESTINATIONS, destinationsFor, GO_VIEWS, isInboxView, isPurgeView } from "@/lib/views";
+import { DESTINATIONS, destinationsFor, GO_VIEWS, isInboxView, isPurgeView, labelAccounts } from "@/lib/views";
 import { isEditable } from "@/lib/platform";
 import type { Category } from "@/lib/categories";
 
@@ -60,6 +60,12 @@ export function useShortcuts() {
         case "f": e.preventDefault(); useComposer.getState().respond("forward"); break;
         case "z": useComposer.getState().undoSend(); break;
         case "v": if (ids.length > 0) { e.preventDefault(); st.setPalette(true, "move"); } break;
+        case "l": {
+          // Seulement si la sélection compte une conversation d'un compte à libellés (Gmail).
+          const labelled = labelAccounts(st.accounts);
+          if (st.threads.some((t) => ids.includes(t.id) && labelled.has(t.accountId))) { e.preventDefault(); st.setPalette(true, "label"); }
+          break;
+        }
         case "/": e.preventDefault(); window.dispatchEvent(new Event("envelope:focus-search")); break;
         case "?": st.setHelp(true); break;
         case "Escape": if (st.checked.size > 0) st.clearChecked(); else if (st.selectedId !== null) st.select(null); break;

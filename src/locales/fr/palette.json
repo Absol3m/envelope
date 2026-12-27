@@ -15,5 +15,8 @@
   "agent": "Agent IA (serveur MCP)",
   "moveTo": "Déplacer vers",
   "moveToEllipsis": "Déplacer vers un dossier…",
-  "moveToPlaceholder": "Vers quel dossier ?"
+  "moveToPlaceholder": "Vers quel dossier ?",
+  "label": "Libellés",
+  "labelEllipsis": "Ajouter un libellé…",
+  "labelPlaceholder": "Quel libellé ?"
 }

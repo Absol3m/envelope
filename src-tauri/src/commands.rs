@@ -976,7 +976,8 @@ pub async fn move_thread(
     folder_id: i64,
     to: ServerDestination,
 ) -> Result<()> {
-    move_and_sync(&state, thread_id, folder_id, to.into()).await
+    let to = to.into();
+    act_and_sync(&state, thread_id, Action::Move { folder_id, to }).await
 }
 
 /// Déplace vers un dossier précis du serveur, du même compte (dossiers personnels, libellés Gmail).
@@ -987,32 +988,59 @@ pub async fn move_thread_to_folder(
     folder_id: i64,
     to_folder_id: i64,
 ) -> Result<()> {
-    move_and_sync(
+    let to = MoveTarget::Folder(to_folder_id);
+    act_and_sync(&state, thread_id, Action::Move { folder_id, to }).await
+}
+
+/// Ajoute un libellé Gmail : copie vers le dossier du libellé, sans retirer d'ici. Refusé hors des comptes à libellés,
+/// où ce serait un second exemplaire du message.
+#[tauri::command]
+pub async fn copy_thread_to_folder(
+    state: State<'_, AppState>,
+    thread_id: i64,
+    folder_id: i64,
+    to_folder_id: i64,
+) -> Result<()> {
+    let account: Option<String> = sqlx::query_scalar("SELECT account_id FROM folders WHERE id = ?")
+        .bind(to_folder_id)
+        .fetch_optional(&state.db)
+        .await?;
+    let labels = match account {
+        Some(id) if id != account::LOCAL_ID => {
+            account::get(&state.db, &id).await?.provider.has_labels()
+        }
+        _ => false,
+    };
+    if !labels {
+        return Err(AppError::Invalid(msg!(
+            "actions.no_labels",
+            "only Gmail accounts have labels"
+        )));
+    }
+    act_and_sync(
         &state,
         thread_id,
-        folder_id,
-        MoveTarget::Folder(to_folder_id),
+        Action::Copy {
+            folder_id,
+            to: to_folder_id,
+        },
     )
     .await
 }
 
-async fn move_and_sync(
-    state: &AppState,
-    thread_id: i64,
-    folder_id: i64,
-    to: MoveTarget,
-) -> Result<()> {
+/// Déplacement ou copie depuis un dossier du serveur, puis synchro du compte pour faire apparaître le message à
+/// destination (seule l'IDLE de la boîte de réception se réveille d'elle-même).
+async fn act_and_sync(state: &AppState, thread_id: i64, action: Action) -> Result<()> {
     // D'un dossier local, rien à déplacer sur un serveur (et la base effacerait les messages) : voir `archive_local`.
-    if is_local_folder(state, folder_id).await? {
-        return Err(AppError::Invalid(msg!(
-            "actions.local_source",
-            "a conversation stored on this computer can only go to another local folder"
-        )));
+    if let Some(folder_id) = action.source_folder() {
+        if is_local_folder(state, folder_id).await? {
+            return Err(AppError::Invalid(msg!(
+                "actions.local_source",
+                "a conversation stored on this computer can only go to another local folder"
+            )));
+        }
     }
-    let accounts = run_action(state, thread_id, Action::Move { folder_id, to }).await?;
-    // Le message a un nouvel UID dans le dossier cible : une synchro le fait apparaître aussitôt.
-    // (Seule l'IDLE de la boîte de réception se réveille d'elle-même.)
-    for account in &accounts {
+    for account in &run_action(state, thread_id, action).await? {
         state.sync.trigger(account);
     }
     Ok(())
