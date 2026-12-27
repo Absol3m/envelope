@@ -119,7 +119,7 @@ export function Composer() {
       />
       {dragging && (
         <div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-accent bg-accent-soft text-[14px] font-medium text-accent">
-          Déposez pour joindre
+          {tr("composer:dropToAttach")}
         </div>
       )}
       <RichEditor key={`${draft.id}:${draft.accountId}:${rev}`} html={draft.html} onChange={(html) => update({ html })} focusAtStart={replying} />

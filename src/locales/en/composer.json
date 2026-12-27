@@ -90,5 +90,6 @@
     "missing_one": "No S/MIME certificate for {{list}}: the message can't be encrypted. A certificate is learned when you open a signed message from that person.",
     "missing_other": "No S/MIME certificate for {{list}}: the message can't be encrypted. A certificate is learned when you open a signed message from that person.",
     "password": "Certificate password"
-  }
+  },
+  "dropToAttach": "Drop to attach"
 }

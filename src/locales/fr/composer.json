@@ -90,5 +90,6 @@
     "missing_one": "Aucun certificat S/MIME pour {{list}} : le message ne peut pas être chiffré. Un certificat est relevé à l'ouverture d'un message signé par cette personne.",
     "missing_other": "Aucun certificat S/MIME pour {{list}} : le message ne peut pas être chiffré. Un certificat est relevé à l'ouverture d'un message signé par ces personnes.",
     "password": "Mot de passe du certificat"
-  }
+  },
+  "dropToAttach": "Déposez pour joindre"
 }
