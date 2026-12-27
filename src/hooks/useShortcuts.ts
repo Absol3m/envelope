@@ -59,6 +59,7 @@ export function useShortcuts() {
         case "a": e.preventDefault(); useComposer.getState().respond("replyAll"); break;
         case "f": e.preventDefault(); useComposer.getState().respond("forward"); break;
         case "z": useComposer.getState().undoSend(); break;
+        case "v": if (ids.length > 0) { e.preventDefault(); st.setPalette(true, "move"); } break;
         case "/": e.preventDefault(); window.dispatchEvent(new Event("envelope:focus-search")); break;
         case "?": st.setHelp(true); break;
         case "Escape": if (st.checked.size > 0) st.clearChecked(); else if (st.selectedId !== null) st.select(null); break;

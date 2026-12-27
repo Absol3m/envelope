@@ -46,6 +46,12 @@
       "doneMany": "{{count}} conversations reported as spam",
       "already": "This conversation is already in spam.",
       "failed": "Couldn't report as spam"
+    },
+    "folder": {
+      "done": "Conversation moved to {{name}}",
+      "doneMany": "{{count}} conversations moved to {{name}}",
+      "already": "Nothing to move: already in {{name}}, or from another account.",
+      "failed": "Couldn't move to {{name}}"
     }
   },
   "settings": {

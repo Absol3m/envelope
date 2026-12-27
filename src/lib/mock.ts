@@ -376,6 +376,7 @@ export const demoBackend: Backend = {
   setOAuthClient: () => Promise.reject(new Error(t("demo:unavailable"))),
   clearOAuthClient: () => Promise.resolve(),
   archiveLocal: () => Promise.reject(new Error(t("demo:unavailable"))),
+  moveThreadToFolder: () => Promise.reject(new Error(t("demo:unavailable"))), // la démo n'a pas de dossiers personnels
   importPick: () => Promise.resolve(null),
   importRun: () => Promise.reject(new Error(t("demo:unavailable"))),
   exportPick: () => Promise.resolve(null),

@@ -12,5 +12,8 @@
   "write": "Écrire",
   "resumeDraft": "Reprendre le brouillon",
   "syncNow": "Synchroniser maintenant",
-  "agent": "Agent IA (serveur MCP)"
+  "agent": "Agent IA (serveur MCP)",
+  "moveTo": "Déplacer vers",
+  "moveToEllipsis": "Déplacer vers un dossier…",
+  "moveToPlaceholder": "Vers quel dossier ?"
 }

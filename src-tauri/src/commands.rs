@@ -7,7 +7,7 @@ use ts_rs::TS;
 
 use crate::error::{AppError, Result};
 use crate::mail::account::{self, Account, NewAccount};
-use crate::mail::actions::{self, Action, ServerDestination};
+use crate::mail::actions::{self, Action, MoveTarget, ServerDestination};
 use crate::mail::autoconfig;
 use crate::mail::drafts;
 use crate::mail::export;
@@ -975,7 +975,40 @@ pub async fn move_thread(
     folder_id: i64,
     to: ServerDestination,
 ) -> Result<()> {
-    let accounts = run_action(&state, thread_id, Action::Move { folder_id, to }).await?;
+    move_and_sync(&state, thread_id, folder_id, to.into()).await
+}
+
+/// Déplace vers un dossier précis du serveur, du même compte (dossiers personnels, libellés Gmail).
+#[tauri::command]
+pub async fn move_thread_to_folder(
+    state: State<'_, AppState>,
+    thread_id: i64,
+    folder_id: i64,
+    to_folder_id: i64,
+) -> Result<()> {
+    move_and_sync(
+        &state,
+        thread_id,
+        folder_id,
+        MoveTarget::Folder(to_folder_id),
+    )
+    .await
+}
+
+async fn move_and_sync(
+    state: &AppState,
+    thread_id: i64,
+    folder_id: i64,
+    to: MoveTarget,
+) -> Result<()> {
+    // D'un dossier local, rien à déplacer sur un serveur (et la base effacerait les messages) : voir `archive_local`.
+    if is_local_folder(state, folder_id).await? {
+        return Err(AppError::Invalid(msg!(
+            "actions.local_source",
+            "a conversation stored on this computer can only go to another local folder"
+        )));
+    }
+    let accounts = run_action(state, thread_id, Action::Move { folder_id, to }).await?;
     // Le message a un nouvel UID dans le dossier cible : une synchro le fait apparaître aussitôt.
     // (Seule l'IDLE de la boîte de réception se réveille d'elle-même.)
     for account in &accounts {

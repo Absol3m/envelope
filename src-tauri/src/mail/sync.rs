@@ -1131,15 +1131,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "demande un serveur IMAP : ENVELOPE_TEST_IMAP=hôte:port (scripts/imap-test-server.sh)"]
     async fn tri_par_taille_et_en_tete_seul_sur_serveur_reel() {
-        let addr = std::env::var("ENVELOPE_TEST_IMAP").expect("ENVELOPE_TEST_IMAP");
-        let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
-        let io: Box<dyn imap::Io> = Box::new(tcp);
-        let user = format!("u{}", uuid::Uuid::new_v4().simple());
-        let mut session = async_imap::Client::new(io)
-            .login(&user, "pass")
-            .await
-            .map_err(|(e, _)| e)
-            .unwrap();
+        let mut session = imap::test_session().await;
         let head = "From: a@x.fr\r\nTo: b@x.fr\r\nSubject: Test\r\nMessage-ID: <t@x>\r\n\r\n";
         for body in ["court".to_string(), "x".repeat(20_000)] {
             session

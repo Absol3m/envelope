@@ -6,13 +6,14 @@ import { pref } from "./pref";
 import { demoBackend } from "./mock";
 import { isTauri, tauriBackend, type Account, type Backend, type FolderRow, type LockStatus, type ReminderKind, type ScheduledSend, type ThreadDetail, type ThreadQuery, type ThreadSummary } from "./api";
 import { categorize, type Category } from "./categories";
-import { DESTINATIONS, isEmptiableView, isInboxView, isPurgeView, LOCAL_ACCOUNT, placeOf, type Destination, type View } from "./views";
+import { DESTINATIONS, folderMove, isEmptiableView, isInboxView, isPurgeView, LOCAL_ACCOUNT, placeOf, type Destination, type MoveTexts, type View } from "./views";
 import { t as tr } from "./i18n";
 
 export type { View };
 
 export type SettingsTab = "accounts" | "rules" | "security" | "agent" | "appearance" | "shortcuts" | "about";
 export type Density = "comfortable" | "compact";
+export type PaletteMode = "commands" | "move";
 
 export interface Toast {
   id: number;
@@ -72,6 +73,8 @@ interface State {
   details: Record<number, ThreadDetail>;
   toasts: Toast[];
   paletteOpen: boolean;
+  /** `move` : la palette s'ouvre sur le choix d'un dossier de destination (touche V). */
+  paletteMode: PaletteMode;
   settingsTab: SettingsTab | null;
   helpOpen: boolean;
   theme: ThemePref;
@@ -115,13 +118,15 @@ interface State {
   /** Archive, corbeille ou spam, avec fenêtre d'annulation. */
   /** `targetFolderId` : dossier local visé quand `to` vaut « local » (par défaut « Archives »). */
   moveTo(ids: Ids, to: Destination, targetFolderId?: number): void;
+  /** Vers un dossier précis : du serveur (même compte que la conversation) ou local. */
+  moveToFolder(ids: Ids, folderId: number): void;
   /** Suppression définitive depuis la corbeille ou le spam, après confirmation. */
   deleteForever(ids: Ids): Promise<void>;
   /** Vide la corbeille ou le spam affiché (tous les comptes de la vue), après confirmation. */
   emptyView(): Promise<void>;
   toast(t: Partial<Toast> & { message: string }): void;
   dismissToast(id: number): void;
-  setPalette(open: boolean): void;
+  setPalette(open: boolean, mode?: PaletteMode): void;
   openSettings(tab: SettingsTab | null): void;
   setHelp(open: boolean): void;
   setTheme(t: ThemePref): void;
@@ -243,6 +248,20 @@ export const useMail = create<State>((set, get) => {
     else if (s.checked.size > 0) get().clearChecked();
   };
   const fail = (message: string, e: unknown) => get().toast({ message: `${message} — ${String(e)}`, tone: "error", duration: 6000 });
+  /** Déplacement d'un lot : masqué aussitôt, exécuté tout de suite, remis en place en cas d'échec. */
+  type Move = { id: number; from: number };
+  const runMoves = (moves: Move[], texts: MoveTexts, run: (m: Move) => Promise<unknown>) => {
+    if (moves.length === 0) return get().toast({ message: texts.already });
+    hideAndAdvance(moves.map((m) => m.id));
+    void settleBatch(moves, run).then(({ done, failed, reason }) => {
+      setHidden(failed.map((m) => m.id), false);
+      if (done.length > 0) {
+        dropThreads(done.map((m) => m.id));
+        get().toast({ message: done.length === 1 ? texts.done : texts.doneMany(done.length) });
+      }
+      if (failed.length > 0) fail(texts.failed, reason);
+    });
+  };
 
   /** Rechargement : une conversation inchangée garde son objet (les lignes mémoïsées ne se redessinent pas) ; rien de
    *  changé du tout : le même tableau. */
@@ -313,6 +332,7 @@ export const useMail = create<State>((set, get) => {
     details: {},
     toasts: [],
     paletteOpen: false,
+    paletteMode: "commands",
     settingsTab: null,
     helpOpen: false,
     theme: parseTheme(pref.get("theme", "system")),
@@ -538,20 +558,22 @@ export const useMail = create<State>((set, get) => {
         if (thread.accountId === LOCAL_ACCOUNT && to !== "local") return [];
         return (to === "local" ? from.id !== target : from.role !== to) ? [{ id, from: from.id }] : [];
       });
-      if (moves.length === 0) return s.toast({ message: dest.already });
-
-      hideAndAdvance(moves.map((m) => m.id));
       // Exécuté aussitôt (comme Gmail ou Apple Mail). Archivage local : copie vérifiée, puis suppression sur le serveur.
-      type Move = { id: number; from: number };
-      const run = to === "local" ? (m: Move) => get().backend.archiveLocal(m.id, m.from, target!) : (m: Move) => get().backend.moveThread(m.id, m.from, to);
-      void settleBatch(moves, run).then(({ done, failed, reason }) => {
-        setHidden(failed.map((m) => m.id), false);
-        if (done.length > 0) {
-          dropThreads(done.map((m) => m.id));
-          get().toast({ message: done.length === 1 ? dest.done : dest.doneMany(done.length) });
-        }
-        if (failed.length > 0) fail(dest.failed, reason);
+      runMoves(moves, dest, to === "local" ? (m) => get().backend.archiveLocal(m.id, m.from, target!) : (m) => get().backend.moveThread(m.id, m.from, to));
+    },
+
+    moveToFolder(ids, folderId) {
+      const s = get();
+      const folder = s.folders.find((f) => f.id === folderId);
+      if (!folder) return;
+      if (folder.accountId === LOCAL_ACCOUNT) return s.moveTo(ids, "local", folderId);
+      // IMAP ne déplace qu'à l'intérieur d'un compte : les conversations d'un autre compte restent où elles sont.
+      const moves = toIds(ids).flatMap((id) => {
+        const thread = s.threads.find((t) => t.id === id);
+        const from = thread && thread.accountId === folder.accountId ? sourceFolder(s, thread) : undefined;
+        return from && from.id !== folderId ? [{ id, from: from.id }] : [];
       });
+      runMoves(moves, folderMove(folder.name), (m) => get().backend.moveThreadToFolder(m.id, m.from, folderId));
     },
 
     async deleteForever(ids) {
@@ -610,7 +632,7 @@ export const useMail = create<State>((set, get) => {
       set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
     },
 
-    setPalette: (paletteOpen) => set({ paletteOpen }),
+    setPalette: (paletteOpen, paletteMode = "commands") => set({ paletteOpen, paletteMode }),
     openSettings: (settingsTab) => set({ settingsTab }),
     setHelp: (helpOpen) => set({ helpOpen }),
     setTheme(theme) {

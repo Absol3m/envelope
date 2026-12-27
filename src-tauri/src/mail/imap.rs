@@ -504,3 +504,18 @@ pub(crate) mod starttls_tests {
         );
     }
 }
+
+/// Session sur le serveur d'essai (`ENVELOPE_TEST_IMAP=hôte:port`, `scripts/imap-test-server.sh`), boîte neuve à chaque
+/// appel : pour les essais `#[ignore]` de dialogue IMAP réel.
+#[cfg(test)]
+pub(crate) async fn test_session() -> ImapSession {
+    let addr = std::env::var("ENVELOPE_TEST_IMAP").expect("ENVELOPE_TEST_IMAP");
+    let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let io: Box<dyn Io> = Box::new(tcp);
+    let user = format!("u{}", uuid::Uuid::new_v4().simple());
+    async_imap::Client::new(io)
+        .login(&user, "pass")
+        .await
+        .map_err(|(e, _)| e)
+        .unwrap()
+}

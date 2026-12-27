@@ -76,26 +76,31 @@ export const viewTitle = (v: View): string => (v.kind === "folder" ? v.name : AL
 
 export const GO_VIEWS: Record<string, View> = Object.fromEntries(ALL.filter((i) => i.go).map((i) => [i.go as string, i.view]));
 
-/** Textes d'un déplacement, lus à l'affichage (langue active). */
-interface DestinationInfo {
-  icon: NavItem["icon"];
-  key: string;
-  readonly label: string;
+/** Messages d'un déplacement, lus à l'affichage (langue active). */
+export interface MoveTexts {
   readonly done: string;
   readonly already: string;
   readonly failed: string;
   /** « 3 conversations archivées » (`count` ≥ 2). */
   doneMany(count: number): string;
 }
-const dest = (id: Destination, icon: NavItem["icon"], key: string): DestinationInfo => ({
-  icon,
-  key,
-  get label() { return t(`nav:moves.${id}.label`); },
-  get done() { return t(`nav:moves.${id}.done`); },
-  get already() { return t(`nav:moves.${id}.already`); },
-  get failed() { return t(`nav:moves.${id}.failed`); },
-  doneMany: (count) => t(`nav:moves.${id}.doneMany`, { count }),
-});
+/** Textes lus à chaque affichage (langue active) sous `prefix` (`done`, `already`, `failed`, `doneMany`). */
+class Texts implements MoveTexts {
+  constructor(protected readonly prefix: string, private readonly vars: Record<string, string> = {}) {}
+  get done() { return t(`${this.prefix}.done`, this.vars); }
+  get already() { return t(`${this.prefix}.already`, this.vars); }
+  get failed() { return t(`${this.prefix}.failed`, this.vars); }
+  doneMany(count: number) { return t(`${this.prefix}.doneMany`, { ...this.vars, count }); }
+}
+
+/** Vers un dossier choisi par son nom (dossiers personnels du serveur). */
+export const folderMove = (name: string): MoveTexts => new Texts("nav:moves.folder", { name });
+
+class DestinationInfo extends Texts {
+  constructor(id: Destination, readonly icon: NavItem["icon"], readonly key: string) { super(`nav:moves.${id}`); }
+  get label() { return t(`${this.prefix}.label`); }
+}
+const dest = (id: Destination, icon: NavItem["icon"], key: string) => new DestinationInfo(id, icon, key);
 
 /** Source unique des déplacements : boutons, palette, raccourcis, aide et messages en dérivent. */
 export const DESTINATIONS: Record<Destination, DestinationInfo> = {
@@ -120,6 +125,10 @@ export function destinationsFor(view: View): Destination[] {
   }
   return list; // même tableau d'un appel à l'autre : les lignes de la liste restent mémoïsées
 }
+/** Dossiers où déplacer ces conversations d'un geste (« Déplacer vers… ») : les dossiers personnels de leurs comptes
+ *  (IMAP ne déplace pas d'un compte à l'autre) et les dossiers locaux. */
+export const moveTargets = (folders: readonly FolderRow[], accounts: ReadonlySet<string>): FolderRow[] =>
+  folders.filter((f) => f.accountId === LOCAL_ACCOUNT || (f.role === null && accounts.has(f.accountId)));
 const DESTINATIONS_BY_PLACE = new Map<Role | null, Destination[]>();
 const NO_DESTINATIONS: Destination[] = [];
 

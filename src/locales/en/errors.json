@@ -96,7 +96,9 @@
       "copy_pending": "The sent message isn't on the server yet: try again in a moment",
       "nothing_to_delete": "Nothing to delete: only messages in trash or spam can be",
       "already_in_folder": "The conversation is already in this folder",
-      "only_trash_spam": "Only trash and spam can be emptied"
+      "only_trash_spam": "Only trash and spam can be emptied",
+      "folder_other_account": "A conversation can only be moved to a folder of its own account.",
+      "local_source": "A conversation stored on this computer can only go to another local folder."
     },
     "draft": {
       "id_missing": "Draft identifier missing",

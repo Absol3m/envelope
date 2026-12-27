@@ -248,7 +248,7 @@ pub async fn apply(
                 if let Some(folder_id) = inbox_folder(pool, tid).await? {
                     steps.push(Action::Move {
                         folder_id,
-                        to: to.destination(),
+                        to: to.destination().into(),
                     });
                 }
             }

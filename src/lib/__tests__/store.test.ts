@@ -132,6 +132,24 @@ describe("store (boîte de démonstration)", () => {
     expect(st().toasts[0].message).toContain("2 conversations archivées");
   });
 
+  it("déplacer vers un dossier personnel : seulement les conversations de son compte", async () => {
+    await boot();
+    const list = visibleThreads(useMail.getState());
+    const mine = list[0];
+    const other = list.find((t) => t.accountId !== mine.accountId)!;
+    const folder = { id: 9001, accountId: mine.accountId, path: "Projets/2026", name: "2026", role: null, unreadCount: 0, totalCount: 0 };
+    useMail.setState((s) => ({ folders: [...s.folders, folder] }));
+    const spy = vi.spyOn(demoBackend, "moveThreadToFolder").mockResolvedValue(undefined);
+    useMail.getState().moveToFolder([mine.id, other.id], folder.id);
+    await tick(100);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith(mine.id, expect.any(Number), folder.id);
+    const s = useMail.getState();
+    expect(s.threads.some((t) => t.id === mine.id)).toBe(false);
+    expect(s.threads.some((t) => t.id === other.id)).toBe(true);
+    expect(s.toasts[0].message).toBe("Conversation déplacée vers 2026");
+  });
+
   it("une sélection d'une seule conversation redevient la conversation ouverte", async () => {
     await boot();
     const [a, b] = visibleThreads(useMail.getState());

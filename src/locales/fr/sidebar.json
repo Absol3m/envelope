@@ -50,5 +50,6 @@
   "installing": "Installation…",
   "install": "Installer et redémarrer",
   "installVersion": "Installer Envelope {{version}} et redémarrer",
-  "manageAccounts": "Gérer les comptes…"
+  "manageAccounts": "Gérer les comptes…",
+  "deleteIfEmpty": "Supprimer (si vide)"
 }

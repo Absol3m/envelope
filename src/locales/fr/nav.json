@@ -46,6 +46,12 @@
       "doneMany": "{{count}} conversations signalées comme spam",
       "already": "Cette conversation est déjà dans le spam.",
       "failed": "Signalement impossible"
+    },
+    "folder": {
+      "done": "Conversation déplacée vers {{name}}",
+      "doneMany": "{{count}} conversations déplacées vers {{name}}",
+      "already": "Rien à déplacer : déjà dans {{name}}, ou d'un autre compte.",
+      "failed": "Impossible de déplacer vers {{name}}"
     }
   },
   "settings": {

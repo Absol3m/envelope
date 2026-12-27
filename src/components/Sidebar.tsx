@@ -48,7 +48,7 @@ function NavItem({ icon: Icon, label, count, active, onClick, onDrop }: { icon: 
 }
 
 /** Dossiers locaux (« Sur cet ordinateur ») : créer, renommer, supprimer (si vide) ; on y dépose des conversations. */
-function LocalFolders({ folders, view, setView, moveTo }: { folders: FolderRow[]; view: View; setView(v: View): void; moveTo(ids: number[], to: "local", folderId: number): void }) {
+function LocalFolders({ folders, view, setView, moveToFolder }: { folders: FolderRow[]; view: View; setView(v: View): void; moveToFolder(ids: number[], folderId: number): void }) {
   const { backend, reload, toast } = useMail(useShallow((s) => ({ backend: s.backend, reload: s.reload, toast: s.toast })));
   // `editing` : dossier en cours de renommage (identifiant) ou « new » ; null sinon.
   const [editing, setEditing] = useState<number | "new" | null>(null);
@@ -99,7 +99,7 @@ function LocalFolders({ folders, view, setView, moveTo }: { folders: FolderRow[]
               count={f.unreadCount}
               active={view.kind === "folder" && view.folderId === f.id}
               onClick={() => setView({ kind: "folder", folderId: f.id, name: f.name, local: true })}
-              onDrop={(ids) => moveTo(ids, "local", f.id)}
+              onDrop={(ids) => moveToFolder(ids, f.id)}
             />
             <Dropdown.Root>
               <Dropdown.Trigger asChild>
@@ -113,7 +113,7 @@ function LocalFolders({ folders, view, setView, moveTo }: { folders: FolderRow[]
                   <Dropdown.Item onSelect={() => void exportTo(f, "mbox")} className="cursor-default rounded-lg px-2.5 py-1.5 outline-none data-[highlighted]:bg-hover">{t("sidebar:exportMbox")}</Dropdown.Item>
                   <Dropdown.Item onSelect={() => void exportTo(f, "eml")} className="cursor-default rounded-lg px-2.5 py-1.5 outline-none data-[highlighted]:bg-hover">{t("sidebar:exportEml")}</Dropdown.Item>
                   <Dropdown.Separator className="my-1 h-px bg-border" />
-                  <Dropdown.Item onSelect={() => void run(() => backend.deleteLocalFolder(f.id), t("sidebar:deleteFailed"))} className="cursor-default rounded-lg px-2.5 py-1.5 text-danger outline-none data-[highlighted]:bg-hover">Supprimer (si vide)</Dropdown.Item>
+                  <Dropdown.Item onSelect={() => void run(() => backend.deleteLocalFolder(f.id), t("sidebar:deleteFailed"))} className="cursor-default rounded-lg px-2.5 py-1.5 text-danger outline-none data-[highlighted]:bg-hover">{t("sidebar:deleteIfEmpty")}</Dropdown.Item>
                 </Dropdown.Content>
               </Dropdown.Portal>
             </Dropdown.Root>
@@ -163,7 +163,7 @@ function DiskEncryptionBadge() {
 }
 
 export function Sidebar() {
-  const { accounts, folders, accountFilter, view, setView, setAccount, openSettings, backend, moveTo, scheduledCount, setScheduledOpen, lockEnabled, lockNow } = useMail(useShallow((s) => ({ lockEnabled: (s.lock?.method ?? "off") !== "off", lockNow: s.lockNow, scheduledCount: s.scheduled.length, setScheduledOpen: s.setScheduledOpen, moveTo: s.moveTo, accounts: s.accounts, folders: s.folders, accountFilter: s.accountFilter, view: s.view, setView: s.setView, setAccount: s.setAccount, openSettings: s.openSettings, backend: s.backend })));
+  const { accounts, folders, accountFilter, view, setView, setAccount, openSettings, backend, moveTo, moveToFolder, scheduledCount, setScheduledOpen, lockEnabled, lockNow } = useMail(useShallow((s) => ({ lockEnabled: (s.lock?.method ?? "off") !== "off", lockNow: s.lockNow, scheduledCount: s.scheduled.length, setScheduledOpen: s.setScheduledOpen, moveTo: s.moveTo, moveToFolder: s.moveToFolder, accounts: s.accounts, folders: s.folders, accountFilter: s.accountFilter, view: s.view, setView: s.setView, setAccount: s.setAccount, openSettings: s.openSettings, backend: s.backend })));
   const scoped = folders.filter((f) => f.accountId !== LOCAL_ACCOUNT && (!accountFilter || f.accountId === accountFilter));
   const localFolders = folders.filter((f) => f.accountId === LOCAL_ACCOUNT);
   const unread = (role: string) => scoped.filter((f) => f.role === role).reduce((n, f) => n + f.unreadCount, 0);
@@ -174,7 +174,7 @@ export function Sidebar() {
   };
   /** Seuls la boîte de réception et « Non lus » affichent un compteur. */
   const countFor = (i: NavItemData) => (i.view.kind === "unread" || (i.view.kind === "role" && i.view.role === "inbox") ? unread("inbox") : undefined);
-  const custom = scoped.filter((f) => f.role === null).slice(0, 8);
+  const custom = scoped.filter((f) => f.role === null);
   const current = accounts.find((a) => a.id === accountFilter);
   const syncing = accounts.some((a) => a.syncStatus === "syncing");
   const backfillLeft = useMail((s) => Object.values(s.backfill).reduce((n, v) => n + v, 0));
@@ -250,13 +250,14 @@ export function Sidebar() {
         {custom.length > 0 && (
           <>
             <p className="px-2.5 pb-1 pt-4 text-[10.5px] font-semibold uppercase tracking-wider text-faint max-[1100px]:hidden">{t("sidebar:foldersTitle")}</p>
-            {custom.map((f) => (
-              <NavItem key={f.id} icon={Inbox} label={f.name} count={f.unreadCount} active={view.kind === "folder" && view.folderId === f.id} onClick={() => setView({ kind: "folder", folderId: f.id, name: f.name })} />
-            ))}
+            {custom.map((f) => {
+              const active = view.kind === "folder" && view.folderId === f.id;
+              return <NavItem key={f.id} icon={Inbox} label={f.name} count={f.unreadCount} active={active} onClick={() => setView({ kind: "folder", folderId: f.id, name: f.name })} onDrop={active ? undefined : (ids) => moveToFolder(ids, f.id)} />;
+            })}
           </>
         )}
 
-        <LocalFolders folders={localFolders} view={view} setView={setView} moveTo={moveTo} />
+        <LocalFolders folders={localFolders} view={view} setView={setView} moveToFolder={moveToFolder} />
       </nav>
 
       <UpdateBanner />

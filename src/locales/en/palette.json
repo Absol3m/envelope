@@ -12,5 +12,8 @@
   "write": "Compose",
   "resumeDraft": "Resume draft",
   "syncNow": "Sync now",
-  "agent": "AI agent (MCP server)"
+  "agent": "AI agent (MCP server)",
+  "moveTo": "Move to",
+  "moveToEllipsis": "Move to folder…",
+  "moveToPlaceholder": "Move to which folder?"
 }

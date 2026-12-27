@@ -21,7 +21,7 @@ pub enum Action {
     /// Déplace les messages de la conversation présents dans ce dossier.
     Move {
         folder_id: i64,
-        to: ServerDestination,
+        to: MoveTarget,
     },
     /// Supprime définitivement les messages de la conversation présents dans ce dossier, qui doit
     /// être la corbeille ou le spam (aucune autre boîte n'est supprimable d'un geste).
@@ -63,6 +63,19 @@ impl ServerDestination {
             Self::Trash => "Trash",
             Self::Junk => "Junk",
         }
+    }
+}
+
+/// Destination d'un déplacement : un rôle (le chemin varie selon le serveur), ou un dossier précis du compte.
+#[derive(Debug, Clone, Copy)]
+pub enum MoveTarget {
+    Role(ServerDestination),
+    Folder(i64),
+}
+
+impl From<ServerDestination> for MoveTarget {
+    fn from(to: ServerDestination) -> Self {
+        Self::Role(to)
     }
 }
 
@@ -182,9 +195,12 @@ async fn propagate(
             expunge(session, uids).await?;
         }
         Action::Move { to, .. } => {
-            let dest = match destination_path(pool, account_id, to).await? {
-                Some(path) => path,
-                None => imap::find_or_create(session, to.roles()[0], to.default_name()).await?,
+            let dest = match to {
+                MoveTarget::Role(to) => match destination_path(pool, account_id, to).await? {
+                    Some(path) => path,
+                    None => imap::find_or_create(session, to.roles()[0], to.default_name()).await?,
+                },
+                MoveTarget::Folder(id) => folder_path(pool, account_id, id).await?,
             };
             // Gmail : « Archives » est « Tous les messages » ; déplacer un message vers son propre
             // dossier le copierait puis l'effacerait.
@@ -266,6 +282,22 @@ async fn destination_path(
         }
     }
     Ok(None)
+}
+
+/// Chemin d'un dossier choisi par l'utilisateur ; il doit être du même compte que les messages (IMAP ne déplace pas
+/// d'un compte à l'autre) et ne pas être un dossier local.
+async fn folder_path(pool: &SqlitePool, account_id: &str, folder_id: i64) -> Result<String> {
+    sqlx::query_scalar("SELECT path FROM folders WHERE id = ? AND account_id = ?")
+        .bind(folder_id)
+        .bind(account_id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| {
+            AppError::Invalid(msg!(
+                "actions.folder_other_account",
+                "a conversation can only be moved to a folder of its own account"
+            ))
+        })
 }
 
 /// Aligne la base une fois le serveur à jour.
@@ -379,7 +411,7 @@ mod tests {
             .unwrap();
         let moved = Action::Move {
             folder_id: folder,
-            to: ServerDestination::Archive,
+            to: ServerDestination::Archive.into(),
         };
         let ids: Vec<i64> = targets(&pool, 1, moved)
             .await
@@ -431,7 +463,7 @@ mod tests {
                 1,
                 Action::Move {
                     folder_id: folder,
-                    to: ServerDestination::Archive
+                    to: ServerDestination::Archive.into()
                 }
             )
             .await
@@ -445,7 +477,7 @@ mod tests {
                 1,
                 Action::Move {
                     folder_id: 99,
-                    to: ServerDestination::Archive
+                    to: ServerDestination::Archive.into()
                 }
             )
             .await
@@ -479,7 +511,7 @@ mod tests {
 
         let a = Action::Move {
             folder_id: folder,
-            to: ServerDestination::Archive,
+            to: ServerDestination::Archive.into(),
         };
         let t = targets(&pool, 1, a).await.unwrap();
         apply_local(&pool, 1, &t, a).await.unwrap();
@@ -491,6 +523,59 @@ mod tests {
             0,
             "conversation vide supprimée"
         );
+    }
+
+    #[tokio::test]
+    async fn chosen_folder_must_belong_to_the_account() {
+        let (pool, _) = setup().await;
+        for sql in [
+            "INSERT INTO accounts (id,email,username,imap_host,smtp_host) VALUES ('b','b@x.fr','b','i','s')",
+            "INSERT INTO folders (id,account_id,path,name) VALUES (2,'a','Projets/2026','2026')",
+            "INSERT INTO folders (id,account_id,path,name) VALUES (3,'b','Projets','Projets')",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        assert_eq!(folder_path(&pool, "a", 2).await.unwrap(), "Projets/2026");
+        for id in [3, 99] {
+            assert!(
+                matches!(folder_path(&pool, "a", id).await, Err(AppError::Invalid(m)) if m.code == "actions.folder_other_account")
+            );
+        }
+    }
+
+    /// Dialogue IMAP réel (Dovecot) : déplacement vers un dossier personnel imbriqué, choisi par son identifiant.
+    /// Lancer : `scripts/imap-test-server.sh start` puis
+    /// `ENVELOPE_TEST_IMAP=127.0.0.1:3143 cargo test -p envelope dossier_choisi -- --ignored`.
+    #[tokio::test]
+    #[ignore = "demande un serveur IMAP : ENVELOPE_TEST_IMAP=hôte:port (scripts/imap-test-server.sh)"]
+    async fn deplacement_vers_un_dossier_choisi_sur_serveur_reel() {
+        let mut session = imap::test_session().await;
+        let (pool, inbox) = setup().await;
+        sqlx::query(
+            "INSERT INTO folders (id,account_id,path,name) VALUES (2,'a','Projets/2026','2026')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        session.create("Projets/2026").await.unwrap();
+        session
+            .append(
+                "INBOX",
+                None,
+                None,
+                b"From: a@x.fr\r\nSubject: S\r\nMessage-ID: <m@x>\r\n\r\ncorps",
+            )
+            .await
+            .unwrap();
+        let to = Action::Move {
+            folder_id: inbox,
+            to: MoveTarget::Folder(2),
+        };
+        propagate(&mut session, &pool, "a", "INBOX", "1", to)
+            .await
+            .unwrap();
+        assert_eq!(session.select("INBOX").await.unwrap().exists, 0);
+        assert_eq!(session.select("Projets/2026").await.unwrap().exists, 1);
     }
 
     #[tokio::test]

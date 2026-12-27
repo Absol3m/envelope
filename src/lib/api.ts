@@ -108,6 +108,8 @@ export interface Backend {
   setRead(threadId: number, read: boolean): Promise<void>;
   setStarred(threadId: number, starred: boolean): Promise<void>;
   moveThread(threadId: number, folderId: number, to: ServerDestination): Promise<void>;
+  /** Vers un dossier précis du serveur, du même compte (`folderId` : dossier d'origine). */
+  moveThreadToFolder(threadId: number, folderId: number, toFolderId: number): Promise<void>;
   deleteThread(threadId: number, folderId: number): Promise<void>;
   /** Archive en local (copie vérifiée sur cet ordinateur, puis suppression sur le serveur) ; entre dossiers locaux : simple déplacement. */
   archiveLocal(threadId: number, folderId: number, localFolderId: number): Promise<void>;
@@ -253,6 +255,7 @@ export const tauriBackend: Backend = {
   setRead: (threadId, read) => invoke("set_thread_read", { threadId, read }),
   setStarred: (threadId, starred) => invoke("set_thread_starred", { threadId, starred }),
   moveThread: (threadId, folderId, to) => invoke("move_thread", { threadId, folderId, to }),
+  moveThreadToFolder: (threadId, folderId, toFolderId) => invoke("move_thread_to_folder", { threadId, folderId, toFolderId }),
   deleteThread: (threadId, folderId) => invoke("delete_thread", { threadId, folderId }),
   archiveLocal: (threadId, folderId, localFolderId) => invoke("archive_local", { threadId, folderId, localFolderId }),
   importPick: () => invoke("import_pick"),

@@ -524,15 +524,7 @@ mod tests {
     #[ignore = "demande un serveur IMAP : ENVELOPE_TEST_IMAP=hôte:port (scripts/imap-test-server.sh)"]
     async fn dialogue_imap_reel() {
         use futures::TryStreamExt;
-        let addr = std::env::var("ENVELOPE_TEST_IMAP").expect("ENVELOPE_TEST_IMAP");
-        let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
-        let io: Box<dyn imap::Io> = Box::new(tcp);
-        let user = format!("u{}", uuid::Uuid::new_v4().simple()); // boîte neuve à chaque essai
-        let mut session = async_imap::Client::new(io)
-            .login(&user, "pass")
-            .await
-            .map_err(|(e, _)| e)
-            .unwrap();
+        let mut session = imap::test_session().await;
 
         let db = crate::db::init_memory().await.unwrap();
         sqlx::query("INSERT INTO accounts (id,email,username,imap_host,smtp_host) VALUES ('a','me@x.fr','a','i','s')")
