@@ -18,6 +18,9 @@ unmaintained = "workspace"
 ignore = [
   # chrono : non maintenu, aucune version corrigée ; informationnel (pas une faille). Levée : migration vers time ou jiff (#119).
   { id = "RUSTSEC-2026-0543", reason = "chrono non maintenu sans correctif ; migration vers time/jiff suivie dans #119" },
+  # zbus 5 (D-Bus, Linux) : corrigé seulement en 6.9, que les plugins Tauri (notification, opener, single-instance) et
+  # robius-authentication n'acceptent pas encore ; déni de service local, sans fuite. Levée dès leur passage à zbus 6 (#148).
+  { id = "RUSTSEC-2026-0724", reason = "zbus 5 tiré par les plugins Tauri, correctif seulement en zbus 6 ; à retirer dès leur mise à jour (#148)" },
 ]
 
 [licenses]
