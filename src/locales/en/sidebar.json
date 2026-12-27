@@ -51,5 +51,8 @@
   "install": "Install and restart",
   "installVersion": "Install Envelope {{version}} and restart",
   "manageAccounts": "Manage accounts…",
-  "deleteIfEmpty": "Delete (if empty)"
+  "deleteIfEmpty": "Delete (if empty)",
+  "newFolder": "New folder",
+  "newFolderIn": "New folder in",
+  "newSubfolder": "New subfolder…"
 }

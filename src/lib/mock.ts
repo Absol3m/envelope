@@ -242,6 +242,7 @@ const folders = (): FolderRow[] =>
         id: folderId(a.id, role), accountId: a.id, path: role.toUpperCase(), name: roleName(role), role,
         unreadCount: inRole.reduce((n, t) => n + t.messages.filter((m) => !m.isRead).length, 0),
         totalCount: inRole.reduce((n, t) => n + t.messages.length, 0),
+        parentId: null,
       };
     }),
   );
@@ -381,9 +382,9 @@ export const demoBackend: Backend = {
   importRun: () => Promise.reject(new Error(t("demo:unavailable"))),
   exportPick: () => Promise.resolve(null),
   exportFolder: () => Promise.reject(new Error(t("demo:unavailable"))),
-  createLocalFolder: () => Promise.reject(new Error(t("demo:unavailable"))),
-  renameLocalFolder: () => Promise.reject(new Error(t("demo:unavailable"))),
-  deleteLocalFolder: () => Promise.reject(new Error(t("demo:unavailable"))),
+  createFolder: () => Promise.reject(new Error(t("demo:unavailable"))),
+  renameFolder: () => Promise.reject(new Error(t("demo:unavailable"))),
+  deleteFolder: () => Promise.reject(new Error(t("demo:unavailable"))),
   unsubscribe: () => delay(undefined, 300),
   setBadge: () => Promise.resolve(),
   setAccountSignature: (id, signature) => {

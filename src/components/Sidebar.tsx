@@ -1,5 +1,5 @@
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
-import { useEffect, useState, type DragEvent } from "react";
+import { Fragment, useEffect, useState, type DragEvent, type ReactNode } from "react";
 import { Bot, Check, ChevronsUpDown, Clock, Download, Lock, ShieldCheck, TriangleAlert, FolderPlus, HardDrive, Inbox, Layers, MoreHorizontal, PenSquare, RefreshCw, Settings } from "lucide-react";
 import type { DiskEncryption, FolderRow } from "@/lib/api";
 import { formatNumber, relativeTime } from "@/lib/format";
@@ -7,11 +7,11 @@ import { useShallow } from "zustand/react/shallow";
 import { useComposer } from "@/lib/composer";
 import { loadComposer } from "@/lib/lazy";
 import { useMail } from "@/lib/store";
-import { DRAG_TYPE, LOCAL_ACCOUNT, parseDragIds, isDestination, NAV_MAILBOXES, NAV_SMART, sameView, type View, type NavItem as NavItemData } from "@/lib/views";
+import { DRAG_TYPE, LOCAL_ACCOUNT, accountLabel, folderTree, folderView, parseDragIds, isDestination, NAV_MAILBOXES, NAV_SMART, sameView, type View, type NavItem as NavItemData } from "@/lib/views";
 import { cn } from "@/lib/utils";
 import { dragRegion, isMac, isWindows, settingsLabel } from "@/lib/platform";
 import { installUpdate, useUpdate } from "@/lib/update";
-import { btnPrimary, IconButton, Spinner, Tip } from "./ui/primitives";
+import { btnPrimary, IconButton, menuContentCls, menuItemCls, Spinner, Tip } from "./ui/primitives";
 import { t } from "@/lib/i18n";
 import { describeStored } from "@/lib/backendError";
 
@@ -47,11 +47,26 @@ function NavItem({ icon: Icon, label, count, active, onClick, onDrop }: { icon: 
   );
 }
 
-/** Dossiers locaux (« Sur cet ordinateur ») : créer, renommer, supprimer (si vide) ; on y dépose des conversations. */
-function LocalFolders({ folders, view, setView, moveToFolder }: { folders: FolderRow[]; view: View; setView(v: View): void; moveToFolder(ids: number[], folderId: number): void }) {
+/** Où créer un dossier de premier niveau : un compte (ou « cet ordinateur »). */
+interface CreateTarget { id: string; label: string }
+type Editing = { kind: "rename"; id: number } | { kind: "new"; accountId: string; parentId?: number } | null;
+
+/** Un dossier local se crée sur cet ordinateur (un seul choix : le libellé ne s'affiche pas). */
+const LOCAL_TARGET: CreateTarget[] = [{ id: LOCAL_ACCOUNT, label: "" }];
+
+/** Retrait d'un sous-dossier (supprimé quand la barre est réduite aux icônes). */
+function Indent({ level, className, children }: { level: number; className?: string; children: ReactNode }) {
+  return <div style={{ marginLeft: level * 12 }} className={cn("max-[1100px]:!ml-0", className)}>{children}</div>;
+}
+
+/** Dossiers personnels, du serveur ou de cet ordinateur : créer (et, sur un serveur, un sous-dossier), renommer,
+ *  supprimer (si vide), exporter (locaux) ; on y dépose des conversations. `folders` dans l'ordre de l'arbre (chemin). */
+function FolderSection({ title, hint, icon, folders, targets, newLabel, header, view, setView, moveToFolder }: {
+  title: string; hint?: string; icon: Icon; folders: FolderRow[]; targets: CreateTarget[]; newLabel: string; header?: ReactNode;
+  view: View; setView(v: View): void; moveToFolder(ids: number[], folderId: number): void;
+}) {
   const { backend, reload, toast } = useMail(useShallow((s) => ({ backend: s.backend, reload: s.reload, toast: s.toast })));
-  // `editing` : dossier en cours de renommage (identifiant) ou « new » ; null sinon.
-  const [editing, setEditing] = useState<number | "new" | null>(null);
+  const [editing, setEditing] = useState<Editing>(null);
   const [name, setName] = useState("");
   const run = async (action: () => Promise<unknown>, failure: string) => {
     try {
@@ -73,54 +88,78 @@ function LocalFolders({ folders, view, setView, moveToFolder }: { folders: Folde
       toast({ message: t("sidebar:exportFailed", { error: String(e) }), tone: "error", duration: 7000 });
     }
   };
+  const startNew = (accountId: string, parentId?: number) => { setName(""); setEditing({ kind: "new", accountId, parentId }); };
   const commit = () => {
-    const id = editing;
+    const e = editing;
     const value = name.trim();
     setEditing(null);
-    if (id === null || !value) return;
-    void run(() => (id === "new" ? backend.createLocalFolder(value) : backend.renameLocalFolder(id, value)), id === "new" ? t("sidebar:createFailed") : t("sidebar:renameFailed"));
+    if (e === null || !value) return;
+    if (e.kind === "new") void run(() => backend.createFolder(e.accountId, value, e.parentId), t("sidebar:createFailed"));
+    else void run(() => backend.renameFolder(e.id, value), t("sidebar:renameFailed"));
   };
+  const input = (level: number) => (
+    <Indent level={level}><NameInput value={name} onChange={setName} onDone={commit} onCancel={() => setEditing(null)} /></Indent>
+  );
+  if (folders.length === 0 && targets.length === 0) return null;
   return (
     <>
       <div className="flex items-center px-2.5 pb-1 pt-4 max-[1100px]:hidden">
-        <p className="flex-1 text-[10.5px] font-semibold uppercase tracking-wider text-faint" title={t("sidebar:localHint")}>{t("sidebar:local")}</p>
-        <IconButton label={t("sidebar:import")} tooltipSide="right" onClick={() => useMail.getState().setImportOpen(true)}><Download size={14} /></IconButton>
-        <IconButton label={t("sidebar:newLocalFolder")} tooltipSide="right" onClick={() => { setName(""); setEditing("new"); }}><FolderPlus size={14} /></IconButton>
+        <p className="flex-1 text-[10.5px] font-semibold uppercase tracking-wider text-faint" title={hint}>{title}</p>
+        {header}
+        {targets.length === 1 ? (
+          <IconButton label={newLabel} tooltipSide="right" onClick={() => startNew(targets[0].id)}><FolderPlus size={14} /></IconButton>
+        ) : targets.length > 1 ? (
+          <Dropdown.Root>
+            <Dropdown.Trigger asChild>
+              <IconButton label={newLabel} tooltipSide="right"><FolderPlus size={14} /></IconButton>
+            </Dropdown.Trigger>
+            <Dropdown.Portal>
+              <Dropdown.Content align="start" sideOffset={4} className={cn(menuContentCls, "min-w-[180px]")}>
+                <Dropdown.Label className="px-2.5 py-1 text-[11px] text-muted">{t("sidebar:newFolderIn")}</Dropdown.Label>
+                {targets.map((a) => <Dropdown.Item key={a.id} onSelect={() => startNew(a.id)} className={menuItemCls}>{a.label}</Dropdown.Item>)}
+              </Dropdown.Content>
+            </Dropdown.Portal>
+          </Dropdown.Root>
+        ) : null}
       </div>
       <div className="hidden pt-3 max-[1100px]:block" />
-      {folders.map((f) =>
-        editing === f.id ? (
-          <NameInput key={f.id} value={name} onChange={setName} onDone={commit} onCancel={() => setEditing(null)} />
-        ) : (
-          <div key={f.id} className="group/local relative">
-            <NavItem
-              icon={HardDrive}
-              label={f.name}
-              count={f.unreadCount}
-              active={view.kind === "folder" && view.folderId === f.id}
-              onClick={() => setView({ kind: "folder", folderId: f.id, name: f.name, local: true })}
-              onDrop={(ids) => moveToFolder(ids, f.id)}
-            />
-            <Dropdown.Root>
-              <Dropdown.Trigger asChild>
-                <button aria-label={t("sidebar:folderOptions", { name: f.name })} className="press absolute right-1 top-1/2 hidden -translate-y-1/2 rounded p-1 text-muted hover:bg-hover hover:text-fg group-hover/local:block data-[state=open]:block max-[1100px]:hidden">
-                  <MoreHorizontal size={14} />
-                </button>
-              </Dropdown.Trigger>
-              <Dropdown.Portal>
-                <Dropdown.Content align="start" sideOffset={4} className="z-50 min-w-[160px] rounded-xl border border-border bg-elevated p-1 text-[13px] shadow-pop">
-                  <Dropdown.Item onSelect={() => { setName(f.name); setEditing(f.id); }} className="cursor-default rounded-lg px-2.5 py-1.5 outline-none data-[highlighted]:bg-hover">{t("sidebar:rename")}</Dropdown.Item>
-                  <Dropdown.Item onSelect={() => void exportTo(f, "mbox")} className="cursor-default rounded-lg px-2.5 py-1.5 outline-none data-[highlighted]:bg-hover">{t("sidebar:exportMbox")}</Dropdown.Item>
-                  <Dropdown.Item onSelect={() => void exportTo(f, "eml")} className="cursor-default rounded-lg px-2.5 py-1.5 outline-none data-[highlighted]:bg-hover">{t("sidebar:exportEml")}</Dropdown.Item>
-                  <Dropdown.Separator className="my-1 h-px bg-border" />
-                  <Dropdown.Item onSelect={() => void run(() => backend.deleteLocalFolder(f.id), t("sidebar:deleteFailed"))} className="cursor-default rounded-lg px-2.5 py-1.5 text-danger outline-none data-[highlighted]:bg-hover">{t("sidebar:deleteIfEmpty")}</Dropdown.Item>
-                </Dropdown.Content>
-              </Dropdown.Portal>
-            </Dropdown.Root>
-          </div>
-        ),
-      )}
-      {editing === "new" && <NameInput value={name} onChange={setName} onDone={commit} onCancel={() => setEditing(null)} />}
+      {folderTree(folders).map(({ folder: f, level }) => {
+        const active = view.kind === "folder" && view.folderId === f.id;
+        const local = f.accountId === LOCAL_ACCOUNT;
+        return (
+          <Fragment key={f.id}>
+            {editing?.kind === "rename" && editing.id === f.id ? input(level) : (
+              <Indent level={level} className="group/folder relative">
+                <NavItem icon={icon} label={f.name} count={f.unreadCount} active={active} onClick={() => setView(folderView(f))} onDrop={active ? undefined : (ids) => moveToFolder(ids, f.id)} />
+                <Dropdown.Root>
+                  <Dropdown.Trigger asChild>
+                    <button aria-label={t("sidebar:folderOptions", { name: f.name })} className="press absolute right-1 top-1/2 hidden -translate-y-1/2 rounded p-1 text-muted hover:bg-hover hover:text-fg group-hover/folder:block data-[state=open]:block max-[1100px]:hidden">
+                      <MoreHorizontal size={14} />
+                    </button>
+                  </Dropdown.Trigger>
+                  <Dropdown.Portal>
+                    <Dropdown.Content align="start" sideOffset={4} className={cn(menuContentCls, "min-w-[160px]")}>
+                      <Dropdown.Item onSelect={() => { setName(f.name); setEditing({ kind: "rename", id: f.id }); }} className={menuItemCls}>{t("sidebar:rename")}</Dropdown.Item>
+                      {local ? (
+                        <>
+                          <Dropdown.Item onSelect={() => void exportTo(f, "mbox")} className={menuItemCls}>{t("sidebar:exportMbox")}</Dropdown.Item>
+                          <Dropdown.Item onSelect={() => void exportTo(f, "eml")} className={menuItemCls}>{t("sidebar:exportEml")}</Dropdown.Item>
+                        </>
+                      ) : (
+                        <Dropdown.Item onSelect={() => startNew(f.accountId, f.id)} className={menuItemCls}>{t("sidebar:newSubfolder")}</Dropdown.Item>
+                      )}
+                      <Dropdown.Separator className="my-1 h-px bg-border" />
+                      <Dropdown.Item onSelect={() => void run(() => backend.deleteFolder(f.id), t("sidebar:deleteFailed"))} className={cn(menuItemCls, "text-danger")}>{t("sidebar:deleteIfEmpty")}</Dropdown.Item>
+                    </Dropdown.Content>
+                  </Dropdown.Portal>
+                </Dropdown.Root>
+              </Indent>
+            )}
+            {editing?.kind === "new" && editing.parentId === f.id && input(level + 1)}
+          </Fragment>
+        );
+      })}
+      {editing?.kind === "new" && editing.parentId === undefined && input(0)}
     </>
   );
 }
@@ -176,6 +215,7 @@ export function Sidebar() {
   const countFor = (i: NavItemData) => (i.view.kind === "unread" || (i.view.kind === "role" && i.view.role === "inbox") ? unread("inbox") : undefined);
   const custom = scoped.filter((f) => f.role === null);
   const current = accounts.find((a) => a.id === accountFilter);
+  const serverTargets = (current ? [current] : accounts).map((a) => ({ id: a.id, label: accountLabel(a) }));
   const syncing = accounts.some((a) => a.syncStatus === "syncing");
   const backfillLeft = useMail((s) => Object.values(s.backfill).reduce((n, v) => n + v, 0));
   const errored = accounts.find((a) => a.syncStatus === "error");
@@ -193,10 +233,10 @@ export function Sidebar() {
           <Dropdown.Trigger asChild>
             <button className="press flex h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left hover:bg-hover max-[1100px]:justify-center max-[1100px]:px-0">
               <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-accent to-[#8b5cf6] text-white shadow-card">
-                {current ? <span className="text-[11px] font-bold">{(current.displayName ?? current.email)[0].toUpperCase()}</span> : <Layers size={14} />}
+                {current ? <span className="text-[11px] font-bold">{accountLabel(current)[0].toUpperCase()}</span> : <Layers size={14} />}
               </span>
               <span className="min-w-0 flex-1 max-[1100px]:hidden">
-                <span className="block truncate text-[13px] font-semibold leading-tight">{current ? (current.displayName ?? current.email) : t("sidebar:allMailboxes")}</span>
+                <span className="block truncate text-[13px] font-semibold leading-tight">{current ? accountLabel(current) : t("sidebar:allMailboxes")}</span>
                 <span className="block truncate text-[11px] leading-tight text-muted">{current ? current.email : t("sidebar:accountCount", { count: accounts.length })}</span>
               </span>
               <ChevronsUpDown size={14} className="shrink-0 text-faint max-[1100px]:hidden" />
@@ -204,7 +244,7 @@ export function Sidebar() {
           </Dropdown.Trigger>
           <Dropdown.Portal>
             <Dropdown.Content align="start" sideOffset={6} className="anim-fade-in z-[70] w-[236px] rounded-xl bg-elevated p-1.5 shadow-pop">
-              {[{ id: null as string | null, label: t("sidebar:allMailboxes"), sub: t("sidebar:unified") }, ...accounts.map((a) => ({ id: a.id as string | null, label: a.displayName ?? a.email, sub: a.email }))].map((o) => (
+              {[{ id: null as string | null, label: t("sidebar:allMailboxes"), sub: t("sidebar:unified") }, ...accounts.map((a) => ({ id: a.id as string | null, label: accountLabel(a), sub: a.email }))].map((o) => (
                 <Dropdown.Item
                   key={o.id ?? "all"}
                   onSelect={() => setAccount(o.id)}
@@ -247,17 +287,12 @@ export function Sidebar() {
 
         {scheduledCount > 0 && <NavItem icon={Clock} label={t("sidebar:scheduled")} count={scheduledCount} active={false} onClick={() => setScheduledOpen(true)} />}
 
-        {custom.length > 0 && (
-          <>
-            <p className="px-2.5 pb-1 pt-4 text-[10.5px] font-semibold uppercase tracking-wider text-faint max-[1100px]:hidden">{t("sidebar:foldersTitle")}</p>
-            {custom.map((f) => {
-              const active = view.kind === "folder" && view.folderId === f.id;
-              return <NavItem key={f.id} icon={Inbox} label={f.name} count={f.unreadCount} active={active} onClick={() => setView({ kind: "folder", folderId: f.id, name: f.name })} onDrop={active ? undefined : (ids) => moveToFolder(ids, f.id)} />;
-            })}
-          </>
-        )}
-
-        <LocalFolders folders={localFolders} view={view} setView={setView} moveToFolder={moveToFolder} />
+        <FolderSection title={t("sidebar:foldersTitle")} icon={Inbox} folders={custom} targets={serverTargets} newLabel={t("sidebar:newFolder")} view={view} setView={setView} moveToFolder={moveToFolder} />
+        <FolderSection
+          title={t("sidebar:local")} hint={t("sidebar:localHint")} icon={HardDrive} folders={localFolders} targets={LOCAL_TARGET} newLabel={t("sidebar:newLocalFolder")}
+          header={<IconButton label={t("sidebar:import")} tooltipSide="right" onClick={() => useMail.getState().setImportOpen(true)}><Download size={14} /></IconButton>}
+          view={view} setView={setView} moveToFolder={moveToFolder}
+        />
       </nav>
 
       <UpdateBanner />

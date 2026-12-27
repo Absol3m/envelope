@@ -393,6 +393,28 @@ pub fn decode_mutf7(s: &str) -> String {
     utf7_imap::decode_utf7_imap(s.to_string())
 }
 
+/// Enregistre (ou met à jour) un dossier du serveur ; son nom affiché est le dernier segment décodé. Retourne son id.
+pub(crate) async fn upsert_folder(
+    pool: &SqlitePool,
+    account_id: &str,
+    path: &str,
+    role: Option<FolderRole>,
+    delimiter: Option<&str>,
+) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO folders (account_id, path, name, role, delimiter) VALUES (?,?,?,?,?) \
+         ON CONFLICT(account_id, path) DO UPDATE SET name = excluded.name, role = excluded.role, delimiter = excluded.delimiter \
+         RETURNING id",
+    )
+    .bind(account_id)
+    .bind(path)
+    .bind(decode_mutf7(imap::leaf(path, delimiter)))
+    .bind(role)
+    .bind(delimiter)
+    .fetch_one(pool)
+    .await?)
+}
+
 async fn sync_folder_list(session: &mut ImapSession, ctx: &Ctx) -> Result<Vec<FolderRec>> {
     let names: Vec<_> = session
         .list(Some(""), Some("*"))
@@ -409,19 +431,7 @@ async fn sync_folder_list(session: &mut ImapSession, ctx: &Ctx) -> Result<Vec<Fo
         }
         let path = n.name().to_string();
         let role = imap::folder_role(&path, n.delimiter(), n.attributes());
-        let delim = n.delimiter();
-        let leaf = imap::leaf(&path, delim);
-        sqlx::query(
-            "INSERT INTO folders (account_id, path, name, role, delimiter) VALUES (?,?,?,?,?) \
-             ON CONFLICT(account_id, path) DO UPDATE SET name = excluded.name, role = excluded.role, delimiter = excluded.delimiter",
-        )
-        .bind(&ctx.account_id)
-        .bind(&path)
-        .bind(decode_mutf7(leaf))
-        .bind(role)
-        .bind(delim)
-        .execute(&ctx.pool)
-        .await?;
+        upsert_folder(&ctx.pool, &ctx.account_id, &path, role, n.delimiter()).await?;
         paths.push(path);
     }
     if !paths.is_empty() {

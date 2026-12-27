@@ -102,6 +102,9 @@ export const inputCls =
 const btnCls = "press inline-flex h-9 items-center justify-center gap-2 rounded-lg px-3.5 text-[13px] font-medium disabled:opacity-50";
 export const btnPrimary = `${btnCls} bg-accent text-accent-fg hover:bg-accent-hover shadow-card`;
 export const btnGhost = `${btnCls} border border-border bg-bg hover:bg-hover`;
+/** Menus déroulants (Radix) : panneau et entrée. */
+export const menuContentCls = "z-50 rounded-xl border border-border bg-elevated p-1 text-[13px] shadow-pop";
+export const menuItemCls = "cursor-default rounded-lg px-2.5 py-1.5 outline-none data-[highlighted]:bg-hover";
 
 /** Boîte de dialogue centrée : voile, positionnement et animation communs (le centrage est dans les images clés `dialog-in`, pas dans des classes : Tailwind pose `translate`, qui s'ajouterait à l'animation) ; `className` règle taille, disposition et marges. */
 export function DialogFrame({ open = true, onOpenChange, className, dim = "bg-black/35", children, ...content }: {

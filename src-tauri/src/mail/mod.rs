@@ -35,6 +35,7 @@ pub mod authres;
 pub mod autoconfig;
 pub mod drafts;
 pub mod export;
+pub mod folders;
 pub mod imap;
 pub mod ingest;
 #[cfg(test)]

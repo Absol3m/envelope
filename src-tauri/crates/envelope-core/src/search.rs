@@ -362,11 +362,17 @@ pub struct FolderRow {
     pub role: Option<FolderRole>,
     pub unread_count: i64,
     pub total_count: i64,
+    /// Dossier parent dans la hiérarchie du serveur, s'il est connu (un conteneur `\Noselect` ne l'est pas).
+    #[sqlx(skip)]
+    pub parent_id: Option<i64>,
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub delimiter: Option<String>,
 }
 
 pub async fn list_folders(pool: &SqlitePool, account_id: Option<&str>) -> Result<Vec<FolderRow>> {
     let mut folders: Vec<FolderRow> = sqlx::query_as(
-        "SELECT id, account_id, path, name, role, unread_count, total_count FROM folders \
+        "SELECT id, account_id, path, name, role, unread_count, total_count, delimiter FROM folders \
          WHERE (?1 IS NULL OR account_id = ?1) ORDER BY account_id, name",
     )
     .bind(account_id)
@@ -375,6 +381,22 @@ pub async fn list_folders(pool: &SqlitePool, account_id: Option<&str>) -> Result
     // Tri stable : par compte, puis rang du rôle, puis nom (déjà l'ordre du SELECT).
     let rank = |f: &FolderRow| f.role.map_or(FolderRole::UNRANKED, FolderRole::rank);
     folders.sort_by(|a, b| a.account_id.cmp(&b.account_id).then(rank(a).cmp(&rank(b))));
+    // Parent : le chemin sans son dernier segment, dans le même compte (l'arbre se construit à l'affichage).
+    let ids: std::collections::HashMap<(&str, &str), i64> = folders
+        .iter()
+        .map(|f| ((f.account_id.as_str(), f.path.as_str()), f.id))
+        .collect();
+    let parents: Vec<Option<i64>> = folders
+        .iter()
+        .map(|f| {
+            let d = f.delimiter.as_deref().filter(|d| !d.is_empty())?;
+            let (parent, _) = f.path.rsplit_once(d)?;
+            ids.get(&(f.account_id.as_str(), parent)).copied()
+        })
+        .collect();
+    for (f, parent_id) in folders.iter_mut().zip(parents) {
+        f.parent_id = parent_id;
+    }
     Ok(folders)
 }
 

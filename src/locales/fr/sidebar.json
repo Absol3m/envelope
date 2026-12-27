@@ -51,5 +51,8 @@
   "install": "Installer et redémarrer",
   "installVersion": "Installer Envelope {{version}} et redémarrer",
   "manageAccounts": "Gérer les comptes…",
-  "deleteIfEmpty": "Supprimer (si vide)"
+  "deleteIfEmpty": "Supprimer (si vide)",
+  "newFolder": "Nouveau dossier",
+  "newFolderIn": "Nouveau dossier dans",
+  "newSubfolder": "Nouveau sous-dossier…"
 }

@@ -121,10 +121,11 @@ export interface Backend {
   exportPick(format: ExportFormat, defaultName: string): Promise<string | null>;
   /** `token` : celui d'`exportPick`. */
   exportFolder(folderId: number, format: ExportFormat, token: string): Promise<ExportReport>;
-  createLocalFolder(name: string): Promise<number>;
-  renameLocalFolder(folderId: number, name: string): Promise<void>;
-  /** Seulement si le dossier est vide. */
-  deleteLocalFolder(folderId: number): Promise<void>;
+  /** Dossier personnel sur cet ordinateur (`LOCAL_ACCOUNT`) ou sur le serveur du compte, sous `parentId` s'il est donné. */
+  createFolder(accountId: string, name: string, parentId?: number): Promise<number>;
+  renameFolder(folderId: number, name: string): Promise<void>;
+  /** Seulement s'il est vide (et, sur un serveur, sans sous-dossier). */
+  deleteFolder(folderId: number): Promise<void>;
   emptyFolder(folderId: number): Promise<void>;
   /** Confirmation native (boîte de dialogue de l'OS) avant une action irréversible. */
   confirm(message: string, okLabel: string): Promise<boolean>;
@@ -262,9 +263,9 @@ export const tauriBackend: Backend = {
   importRun: (token, keys) => invoke("import_run", { token, keys }),
   exportPick: (format, defaultName) => invoke("export_pick", { format, defaultName }),
   exportFolder: (folderId, format, token) => invoke("export_folder", { folderId, format, token }),
-  createLocalFolder: (name) => invoke("create_local_folder", { name }),
-  renameLocalFolder: (folderId, name) => invoke("rename_local_folder", { folderId, name }),
-  deleteLocalFolder: (folderId) => invoke("delete_local_folder", { folderId }),
+  createFolder: (accountId, name, parentId) => invoke("create_folder", { accountId, name, parentId: parentId ?? null }),
+  renameFolder: (folderId, name) => invoke("rename_folder", { folderId, name }),
+  deleteFolder: (folderId) => invoke("delete_folder", { folderId }),
   emptyFolder: (folderId) => invoke("empty_folder", { folderId }),
   setBadge: async (count) => {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");

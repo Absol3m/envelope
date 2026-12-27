@@ -80,7 +80,6 @@
     },
     "local": {
       "cannot_delete": "Le stockage local ne peut pas être supprimé : il contient des mails archivés",
-      "invalid_name": "Nom de dossier invalide (1 à {{max}} caractères, sans « / »)",
       "not_local": "Ce n'est pas un dossier local",
       "folder_exists": "Le dossier « {{name}} » existe déjà",
       "folder_not_empty_one": "Ce dossier contient {{count}} message : videz-le d'abord",
@@ -200,6 +199,14 @@
       "password_required": "La clé S/MIME est verrouillée : son mot de passe manque ou est faux",
       "recipient_unsupported": "Le certificat S/MIME d'un destinataire n'a pas de clé RSA : il ne permet pas de chiffrer",
       "seal_failed": "Impossible de signer ou de chiffrer le message en S/MIME"
+    },
+    "folders": {
+      "special": "Cette boîte est gérée par le serveur : elle ne peut être ni renommée ni supprimée",
+      "invalid_name": "Nom de dossier invalide : 1 à {{max}} caractères, sans ces caractères : {{chars}}",
+      "exists": "Un dossier de ce nom existe déjà à cet endroit",
+      "no_hierarchy": "Ce dossier ne peut pas contenir de sous-dossiers",
+      "has_children": "Ce dossier contient des sous-dossiers : supprimez-les d'abord",
+      "other_account": "Ce dossier appartient à un autre compte"
     }
   },
   "load": "Chargement impossible",

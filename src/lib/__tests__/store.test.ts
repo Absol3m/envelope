@@ -137,7 +137,7 @@ describe("store (boîte de démonstration)", () => {
     const list = visibleThreads(useMail.getState());
     const mine = list[0];
     const other = list.find((t) => t.accountId !== mine.accountId)!;
-    const folder = { id: 9001, accountId: mine.accountId, path: "Projets/2026", name: "2026", role: null, unreadCount: 0, totalCount: 0 };
+    const folder = { id: 9001, accountId: mine.accountId, path: "Projets/2026", name: "2026", role: null, unreadCount: 0, totalCount: 0, parentId: null };
     useMail.setState((s) => ({ folders: [...s.folders, folder] }));
     const spy = vi.spyOn(demoBackend, "moveThreadToFolder").mockResolvedValue(undefined);
     useMail.getState().moveToFolder([mine.id, other.id], folder.id);

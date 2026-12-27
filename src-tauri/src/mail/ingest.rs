@@ -717,7 +717,7 @@ mod tests {
         (pool, f)
     }
 
-    /// Dossiers triés par compte, puis rang du rôle (boîte de réception d'abord), puis nom.
+    /// Dossiers triés par compte, puis rang du rôle (boîte de réception d'abord), puis nom ; chacun connaît son parent.
     #[tokio::test]
     async fn dossiers_tries_par_role_puis_nom() {
         let pool = crate::db::init_memory().await.unwrap();
@@ -729,10 +729,11 @@ mod tests {
             ("Zèbre", None),
             ("Trash", Some(FolderRole::Trash)),
             ("Clients", None),
+            ("Clients.2026", None),
             ("Sent", Some(FolderRole::Sent)),
             ("INBOX", Some(FolderRole::Inbox)),
         ] {
-            sqlx::query("INSERT INTO folders (account_id,path,name,role) VALUES ('a',?1,?1,?2)")
+            sqlx::query("INSERT INTO folders (account_id,path,name,role,delimiter) VALUES ('a',?1,?1,?2,'.')")
                 .bind(path)
                 .bind(role)
                 .execute(&pool)
@@ -742,10 +743,12 @@ mod tests {
         let folders = search::list_folders(&pool, Some("a")).await.unwrap();
         assert_eq!(
             folders.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
-            ["INBOX", "Sent", "Trash", "Clients", "Zèbre"]
+            ["INBOX", "Sent", "Trash", "Clients", "Clients.2026", "Zèbre"]
         );
         assert_eq!(folders[0].role, Some(FolderRole::Inbox));
-        assert_eq!(folders[4].role, None);
+        assert_eq!(folders[5].role, None);
+        assert_eq!(folders[4].parent_id, Some(folders[3].id));
+        assert!(folders.iter().filter(|f| f.parent_id.is_some()).count() == 1);
     }
 
     #[tokio::test]

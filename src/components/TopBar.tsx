@@ -8,10 +8,9 @@ import { dragRegion } from "@/lib/platform";
 import { actionView, useMail, visibleThreads } from "@/lib/store";
 import { DESTINATIONS, destinationsFor, isPurgeView } from "@/lib/views";
 import { SearchBox } from "./SearchBox";
-import { IconButton } from "./ui/primitives";
+import { IconButton, menuItemCls } from "./ui/primitives";
 import { t } from "@/lib/i18n";
 
-const ITEM = "cursor-default rounded-lg px-2.5 py-1.5 outline-none data-[highlighted]:bg-hover";
 
 /** Barre d'outils de la fenêtre : actions sur la conversation ouverte à gauche, recherche en haut à droite.
  *  Sous macOS elle double la barre de titre (zone de glisser) ; ailleurs elle se place sous la barre de titre native. */
@@ -45,14 +44,14 @@ export function TopBar() {
             <Dropdown.Portal>
               <Dropdown.Content align="start" sideOffset={8} className="anim-fade-in z-[70] min-w-[260px] rounded-xl border border-border bg-elevated p-1 text-[13px] shadow-pop">
                 <div className="px-2.5 py-1 text-[11px] text-faint">{t("topbar:snoozeUntil")}</div>
-                {scheduleOptions(new Date()).map((o) => <Dropdown.Item key={o.label} onSelect={() => remind(summary.id, "snooze", o.at.getTime())} className={ITEM}>{o.label}</Dropdown.Item>)}
+                {scheduleOptions(new Date()).map((o) => <Dropdown.Item key={o.label} onSelect={() => remind(summary.id, "snooze", o.at.getTime())} className={menuItemCls}>{o.label}</Dropdown.Item>)}
                 <Dropdown.Separator className="my-1 h-px bg-border" />
                 <div className="px-2.5 py-1 text-[11px] text-faint">{t("topbar:followUp")}</div>
-                {followupOptions(new Date()).map((o) => <Dropdown.Item key={o.label} onSelect={() => remind(summary.id, "followup", o.at.getTime())} className={ITEM}>{o.label}</Dropdown.Item>)}
+                {followupOptions(new Date()).map((o) => <Dropdown.Item key={o.label} onSelect={() => remind(summary.id, "followup", o.at.getTime())} className={menuItemCls}>{o.label}</Dropdown.Item>)}
                 {summary.reminderKind && (
                   <>
                     <Dropdown.Separator className="my-1 h-px bg-border" />
-                    <Dropdown.Item onSelect={() => clearReminder(summary.id)} className={ITEM}>{t("topbar:cancelReminder")}</Dropdown.Item>
+                    <Dropdown.Item onSelect={() => clearReminder(summary.id)} className={menuItemCls}>{t("topbar:cancelReminder")}</Dropdown.Item>
                   </>
                 )}
               </Dropdown.Content>

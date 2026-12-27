@@ -141,12 +141,22 @@ pub fn uid_set(uids: &[i64]) -> String {
         .join(",")
 }
 
+/// Délimiteur de hiérarchie utilisable : le serveur peut n'en annoncer aucun (ou un vide), espace de noms plat.
+pub fn hierarchy(delimiter: Option<&str>) -> Option<&str> {
+    delimiter.filter(|d| !d.is_empty())
+}
+
+/// Chemin coupé avant son dernier segment : (« INBOX. », « Sent ») pour « INBOX.Sent » ; (« », chemin) à la racine.
+pub fn split<'a>(path: &'a str, delimiter: Option<&str>) -> (&'a str, &'a str) {
+    match hierarchy(delimiter).and_then(|d| path.rfind(d).map(|i| i + d.len())) {
+        Some(end) => path.split_at(end),
+        None => ("", path),
+    }
+}
+
 /// Dernier segment d'un chemin de dossier (« INBOX.Sent » → « Sent »).
 pub fn leaf<'a>(path: &'a str, delimiter: Option<&str>) -> &'a str {
-    match delimiter {
-        Some(d) if !d.is_empty() => path.rsplit(d).next().unwrap_or(path),
-        _ => path,
-    }
+    split(path, delimiter).1
 }
 
 /// Rôle d'un dossier : attribut SPECIAL-USE du serveur, à défaut son nom (« Sent », « Envoyés »…).
@@ -205,18 +215,29 @@ pub async fn find_or_create(
     if let Some(n) = found {
         return Ok(n.name().to_string());
     }
-    let path = new_folder_path(
-        names.iter().map(|n| (n.name(), n.delimiter())),
-        default_name,
-    );
+    let existing = || names.iter().map(|n| (n.name(), n.delimiter()));
+    create_top_level(
+        session,
+        new_folder_path(existing(), default_name),
+        existing(),
+    )
+    .await
+}
+
+/// Crée (et abonne) le dossier de premier niveau `path` (calculé par `new_folder_path` d'après les dossiers
+/// `existing` : chemin et délimiteur) ; retourne le chemin retenu, sous `INBOX<délimiteur>` si le serveur l'a exigé.
+pub async fn create_top_level<'a>(
+    session: &mut ImapSession,
+    path: String,
+    existing: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+) -> Result<String> {
     // Boîte neuve (que INBOX) sur un serveur dont l'espace de noms personnel est `INBOX.` : rien à déduire de LIST,
     // la création à la racine est refusée, on réessaie sous INBOX (plutôt que de lire NAMESPACE, que ni async-imap ni
     // imap-proto n'exposent : un analyseur maison de réponses serveur serait une surface d'attaque).
     let path = match session.create(&path).await {
         Ok(()) => path,
         Err(first) => {
-            let Some(under) = inbox_child(names.iter().map(|n| (n.name(), n.delimiter())), &path)
-            else {
+            let Some(under) = inbox_child(existing, &path) else {
                 return Err(first.into());
             };
             session.create(&under).await.map_err(|_| first)?;
@@ -232,10 +253,7 @@ fn inbox_child<'a>(
     mut names: impl Iterator<Item = (&'a str, Option<&'a str>)>,
     path: &str,
 ) -> Option<String> {
-    let delim = names
-        .find(|(n, _)| n.eq_ignore_ascii_case("INBOX"))?
-        .1
-        .filter(|d| !d.is_empty())?;
+    let delim = hierarchy(names.find(|(n, _)| n.eq_ignore_ascii_case("INBOX"))?.1)?;
     (!path.to_ascii_uppercase().starts_with("INBOX")).then(|| format!("INBOX{delim}{path}"))
 }
 
@@ -243,7 +261,7 @@ fn inbox_child<'a>(
 /// configuration historique) refuse un dossier à la racine : si les dossiers existants sont tous des enfants d'INBOX,
 /// on crée `INBOX<délimiteur>name`. Déduit de la réponse LIST déjà en main plutôt que de NAMESPACE, dont la réponse
 /// demanderait un analyseur maison ; sur une boîte qui n'a encore que INBOX on retombe sur la racine.
-fn new_folder_path<'a>(
+pub fn new_folder_path<'a>(
     existing: impl Iterator<Item = (&'a str, Option<&'a str>)>,
     name: &str,
 ) -> String {
@@ -252,7 +270,7 @@ fn new_folder_path<'a>(
         if path.eq_ignore_ascii_case("INBOX") {
             continue;
         }
-        let Some(d) = delimiter.filter(|d| !d.is_empty()) else {
+        let Some(d) = hierarchy(delimiter) else {
             return name.to_string();
         };
         let under_inbox = path.len() > 5

@@ -18,25 +18,7 @@ use sqlx::SqlitePool;
 use crate::error::{AppError, Result};
 use crate::mail::account::LOCAL_ID;
 use crate::mail::actions;
-use crate::mail::{imap, ingest, rawstore, sessions};
-
-const MAX_NAME: usize = 80;
-
-fn clean_name(name: &str) -> Result<String> {
-    let name = name.trim();
-    if name.is_empty()
-        || name.chars().count() > MAX_NAME
-        || name.chars().any(char::is_control)
-        || name.contains('/')
-    {
-        return Err(AppError::Invalid(msg!(
-            "local.invalid_name",
-            "invalid folder name (1 to {max} characters, without “/”)",
-            max = MAX_NAME
-        )));
-    }
-    Ok(name.to_string())
-}
+use crate::mail::{folders, imap, ingest, rawstore, sessions};
 
 async fn ensure_local_folder(pool: &SqlitePool, folder_id: i64) -> Result<()> {
     let account: Option<String> = sqlx::query_scalar("SELECT account_id FROM folders WHERE id = ?")
@@ -70,7 +52,7 @@ async fn name_taken(pool: &SqlitePool, name: &str, except: Option<i64>) -> Resul
 }
 
 pub async fn create_folder(pool: &SqlitePool, name: &str) -> Result<i64> {
-    let name = clean_name(name)?;
+    let name = folders::clean_name(name, &["/"])?;
     if name_taken(pool, &name, None).await? {
         return Err(AppError::Invalid(msg!(
             "local.folder_exists",
@@ -92,7 +74,7 @@ pub fn sanitize_name(raw: &str) -> String {
     let s: String = raw
         .chars()
         .map(|c| if c.is_control() || c == '/' { '-' } else { c })
-        .take(MAX_NAME)
+        .take(folders::MAX_NAME)
         .collect();
     let s = s.trim().to_string();
     if s.is_empty() {
@@ -119,7 +101,7 @@ pub async fn get_or_create_folder(pool: &SqlitePool, name: &str) -> Result<i64> 
 
 pub async fn rename_folder(pool: &SqlitePool, folder_id: i64, name: &str) -> Result<()> {
     ensure_local_folder(pool, folder_id).await?;
-    let name = clean_name(name)?;
+    let name = folders::clean_name(name, &["/"])?;
     if name_taken(pool, &name, Some(folder_id)).await? {
         return Err(AppError::Invalid(msg!(
             "local.folder_exists",

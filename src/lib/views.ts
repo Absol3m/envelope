@@ -136,9 +136,35 @@ const NO_DESTINATIONS: Destination[] = [];
 export function placeOf(t: { folderId: number | null }, folders: readonly FolderRow[]): View | null {
   const f = t.folderId === null ? undefined : folders.find((x) => x.id === t.folderId);
   if (!f) return null;
-  if (f.accountId === LOCAL_ACCOUNT) return { kind: "folder", folderId: f.id, name: f.name, local: true };
-  return f.role && (ROLES as readonly string[]).includes(f.role) ? { kind: "role", role: f.role as Role } : { kind: "folder", folderId: f.id, name: f.name };
+  return f.accountId !== LOCAL_ACCOUNT && f.role && (ROLES as readonly string[]).includes(f.role) ? { kind: "role", role: f.role as Role } : folderView(f);
 }
+
+/** Ordre d'arbre des dossiers affichés : chacun suivi de ses sous-dossiers (dans l'ordre reçu), avec son niveau.
+ *  Un dossier dont le parent n'est pas affiché (boîte à rôle, `INBOX` d'un espace de noms `INBOX.`) part de la racine. */
+export function folderTree(folders: readonly FolderRow[]): { folder: FolderRow; level: number }[] {
+  const shown = new Set(folders.map((f) => f.id));
+  const children = new Map<number | null, FolderRow[]>();
+  for (const f of folders) {
+    const key = f.parentId !== null && shown.has(f.parentId) ? f.parentId : null;
+    children.set(key, [...(children.get(key) ?? []), f]);
+  }
+  const out: { folder: FolderRow; level: number }[] = [];
+  const walk = (key: number | null, level: number) => {
+    for (const folder of children.get(key) ?? []) {
+      out.push({ folder, level });
+      walk(folder.id, level + 1);
+    }
+  };
+  walk(null, 0);
+  return out;
+}
+
+/** Libellé d'un compte : son nom affiché, à défaut son adresse. */
+export const accountLabel = (a: { displayName: string | null; email: string }) => a.displayName ?? a.email;
+
+/** Vue d'un dossier affiché pour lui-même (dossier personnel du serveur ou dossier local). */
+export const folderView = (f: FolderRow): View =>
+  f.accountId === LOCAL_ACCOUNT ? { kind: "folder", folderId: f.id, name: f.name, local: true } : { kind: "folder", folderId: f.id, name: f.name };
 
 /** Type MIME du glisser-déposer d'une conversation vers un dossier de la barre latérale. */
 export const DRAG_TYPE = "application/x-envelope-thread";

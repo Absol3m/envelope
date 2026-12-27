@@ -80,7 +80,6 @@
     },
     "local": {
       "cannot_delete": "Local storage can't be deleted: it contains archived mail",
-      "invalid_name": "Invalid folder name (1 to {{max}} characters, without “/”)",
       "not_local": "This is not a local folder",
       "folder_exists": "The folder “{{name}}” already exists",
       "folder_not_empty_one": "This folder contains {{count}} message: empty it first",
@@ -200,6 +199,14 @@
       "password_required": "The S/MIME key is locked: its password is missing or wrong",
       "recipient_unsupported": "A recipient's S/MIME certificate has no RSA key: it can't be used to encrypt",
       "seal_failed": "Couldn't sign or encrypt the message with S/MIME"
+    },
+    "folders": {
+      "special": "This mailbox is managed by the server: it can't be renamed or deleted",
+      "invalid_name": "Invalid folder name: 1 to {{max}} characters, without these characters: {{chars}}",
+      "exists": "A folder with this name already exists here",
+      "no_hierarchy": "This folder can't contain subfolders",
+      "has_children": "This folder contains subfolders: delete them first",
+      "other_account": "This folder belongs to another account"
     }
   },
   "load": "Couldn't load",

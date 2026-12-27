@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FolderRow } from "../api";
-import { destinationsFor, isEmptiableView, isPurgeView, LOCAL_ACCOUNT, placeOf, type View } from "../views";
+import { destinationsFor, folderTree, isEmptiableView, isPurgeView, LOCAL_ACCOUNT, placeOf, type View } from "../views";
 
 const inbox: View = { kind: "role", role: "inbox" };
 const localFolder: View = { kind: "folder", folderId: 9, name: "Clients", local: true };
@@ -19,12 +19,21 @@ describe("dossiers locaux", () => {
     expect(isEmptiableView({ kind: "role", role: "trash" })).toBe(true);
   });
   it("une conversation est placée dans le dossier de son dernier message, d'après la liste des dossiers", () => {
-    const f = (id: number, accountId: string, name: string, role: FolderRow["role"]): FolderRow => ({ id, accountId, path: name, name, role, unreadCount: 0, totalCount: 0 });
+    const f = (id: number, accountId: string, name: string, role: FolderRow["role"]): FolderRow => ({ id, accountId, path: name, name, role, unreadCount: 0, totalCount: 0, parentId: null });
     const folders = [f(1, "a", "INBOX", "inbox"), f(4, "a", "Pro", null), f(9, LOCAL_ACCOUNT, "Clients", null)];
     expect(placeOf({ folderId: 9 }, folders)).toEqual(localFolder);
     expect(placeOf({ folderId: 1 }, folders)).toEqual(inbox);
     expect(placeOf({ folderId: 4 }, folders)).toEqual({ kind: "folder", folderId: 4, name: "Pro" });
     expect(placeOf({ folderId: 77 }, folders)).toBeNull(); // dossier inconnu
     expect(placeOf({ folderId: null }, folders)).toBeNull();
+  });
+});
+
+describe("dossiers du serveur en arbre", () => {
+  const f = (id: number, name: string, parentId: number | null): FolderRow => ({ id, accountId: "a", path: name, name, role: null, unreadCount: 0, totalCount: 0, parentId });
+  it("chaque dossier est suivi de ses sous-dossiers ; un parent non affiché (INBOX, boîte à rôle) laisse l'enfant à la racine", () => {
+    // Ordre reçu du moteur : par nom. « Clients 2 » ne s'intercale pas entre « Clients » et son sous-dossier.
+    const tree = folderTree([f(2, "2026", 1), f(1, "Clients", null), f(3, "Clients 2", null), f(4, "Q1", 2), f(5, "Vieux", 99)]);
+    expect(tree.map(({ folder, level }) => `${level}:${folder.name}`)).toEqual(["0:Clients", "1:2026", "2:Q1", "0:Clients 2", "0:Vieux"]);
   });
 });

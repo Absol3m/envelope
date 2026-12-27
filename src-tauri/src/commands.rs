@@ -11,6 +11,7 @@ use crate::mail::actions::{self, Action, MoveTarget, ServerDestination};
 use crate::mail::autoconfig;
 use crate::mail::drafts;
 use crate::mail::export;
+use crate::mail::folders;
 use crate::mail::local;
 use crate::mail::mbox;
 use crate::mail::oauth::{self, OAuthProvider};
@@ -1253,23 +1254,25 @@ pub async fn export_folder(
     report
 }
 
+/// Dossier personnel, sur cet ordinateur (`account_id` local) ou sur le serveur du compte (sous `parent_id` s'il est donné).
 #[tauri::command]
-pub async fn create_local_folder(state: State<'_, AppState>, name: String) -> Result<i64> {
-    local::create_folder(&state.db, &name).await
-}
-
-#[tauri::command]
-pub async fn rename_local_folder(
+pub async fn create_folder(
     state: State<'_, AppState>,
-    folder_id: i64,
+    account_id: String,
+    parent_id: Option<i64>,
     name: String,
-) -> Result<()> {
-    local::rename_folder(&state.db, folder_id, &name).await
+) -> Result<i64> {
+    folders::create(&state.db, &state.actions, &account_id, parent_id, &name).await
 }
 
 #[tauri::command]
-pub async fn delete_local_folder(state: State<'_, AppState>, folder_id: i64) -> Result<()> {
-    local::delete_folder(&state.db, folder_id).await
+pub async fn rename_folder(state: State<'_, AppState>, folder_id: i64, name: String) -> Result<()> {
+    folders::rename(&state.db, &state.actions, folder_id, &name).await
+}
+
+#[tauri::command]
+pub async fn delete_folder(state: State<'_, AppState>, folder_id: i64) -> Result<()> {
+    folders::delete(&state.db, &state.actions, folder_id).await
 }
 
 #[tauri::command]
