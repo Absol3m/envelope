@@ -851,7 +851,9 @@ mod tests {
         assert!(ok("https://8888.filemail.com/savefile.ashx"));
         assert!(ok("http://127.0.0.1:8089/x") && ok("http://localhost/x"));
         assert!(!ok("http://8888.filemail.com/savefile.ashx"));
-        assert!(!ok("https://u:p@exemple.fr/") && !ok("ftp://exemple.fr/") && !ok("pas une adresse"));
+        assert!(
+            !ok("https://u:p@exemple.fr/") && !ok("ftp://exemple.fr/") && !ok("pas une adresse")
+        );
     }
 
     #[test]
