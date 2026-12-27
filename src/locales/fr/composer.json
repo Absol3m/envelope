@@ -75,11 +75,20 @@
   "sendCancelled": "Envoi annulé",
   "scheduledAt": "Envoi programmé — {{when}}",
   "pgp": {
-    "sign": "Signer avec OpenPGP",
-    "encrypt": "Chiffrer avec OpenPGP",
     "noOwnKey": "Aucune clé OpenPGP n'est définie pour {{email}}. Choisissez-en une dans Réglages › Sécurité.",
     "missing_one": "Aucune clé OpenPGP acceptée pour {{list}} : le message ne peut pas être chiffré.",
     "missing_other": "Aucune clé OpenPGP acceptée pour {{list}} : le message ne peut pas être chiffré.",
     "passphrase": "Phrase secrète de la clé"
+  },
+  "seal": {
+    "sign": "Signer",
+    "encrypt": "Chiffrer",
+    "technology": "Sécurité"
+  },
+  "smime": {
+    "noOwnCert": "Aucun certificat S/MIME valide avec sa clé privée pour {{email}}. Importez-en un dans Réglages › Sécurité.",
+    "missing_one": "Aucun certificat S/MIME pour {{list}} : le message ne peut pas être chiffré. Un certificat est relevé à l'ouverture d'un message signé par cette personne.",
+    "missing_other": "Aucun certificat S/MIME pour {{list}} : le message ne peut pas être chiffré. Un certificat est relevé à l'ouverture d'un message signé par ces personnes.",
+    "password": "Mot de passe du certificat"
   }
 }

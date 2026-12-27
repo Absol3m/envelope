@@ -29,14 +29,23 @@ const MAX_CMS: usize = 32 * 1024 * 1024;
 /// Écart toléré entre la date de signature et `Date:` (comme Thunderbird : une heure).
 const MAX_SKEW_SECS: i64 = 3600;
 
-const SIGNED_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.2");
-const ENVELOPED_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.3");
-const ATTR_MESSAGE_DIGEST: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.4");
-const ATTR_SIGNING_TIME: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.5");
+pub(crate) const ID_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.1");
+pub(crate) const SIGNED_DATA: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.2");
+pub(crate) const ENVELOPED_DATA: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.3");
+pub(crate) const ATTR_CONTENT_TYPE: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.3");
+pub(crate) const ATTR_SMIME_CAPABILITIES: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.15");
+pub(crate) const ATTR_MESSAGE_DIGEST: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.4");
+pub(crate) const ATTR_SIGNING_TIME: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.5");
 const ATTR_EMAIL: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.1");
 const SKI: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.14");
 /// AES-128, AES-192, AES-256 en mode CBC.
-const AES_CBC: [ObjectIdentifier; 3] = [
+pub(crate) const AES_CBC: [ObjectIdentifier; 3] = [
     ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.1.2"),
     ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.1.22"),
     ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.1.42"),
@@ -44,10 +53,11 @@ const AES_CBC: [ObjectIdentifier; 3] = [
 const SAN: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.17");
 /// Usage `emailProtection` (1.3.6.1.5.5.7.3.4) : contenu DER de l'OID, tel que webpki l'attend.
 const EMAIL_PROTECTION: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.4");
-const SHA256: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.1");
-const SHA384: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.2");
-const SHA512: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.3");
-const RSA_ENCRYPTION: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.1");
+pub(crate) const SHA256: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.1");
+pub(crate) const SHA384: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.2");
+pub(crate) const SHA512: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.3");
+pub(crate) const RSA_ENCRYPTION: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.1");
 const RSA_SHA256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.11");
 const RSA_SHA384: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.12");
 const RSA_SHA512: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.13");
@@ -199,12 +209,15 @@ impl Envelope {
 pub struct Verified {
     pub signature: SmimeSignature,
     pub content: Option<Vec<u8>>,
+    /// Signature valide : certificat du signataire (DER) puis les autres certificats joints, pour l'annuaire.
+    pub certs: Vec<Vec<u8>>,
 }
 
 fn invalid() -> Verified {
     Verified {
         signature: SmimeSignature::of(SmimeState::Invalid, None),
         content: None,
+        certs: Vec::new(),
     }
 }
 
@@ -268,12 +281,14 @@ fn verify_inner(
         .first()
         .cloned()
         .or_else(|| Some(signer.tbs_certificate.subject.to_string()));
-    let verdict = |state| {
+    let verdict_with = |state, certs| {
         Some(Verified {
             signature: SmimeSignature::of(state, shown.clone()),
             content: embedded.clone().filter(|_| detached.is_none()),
+            certs,
         })
     };
+    let verdict = |state| verdict_with(state, Vec::new());
 
     // Condensat du contenu, puis signature : sur les attributs signés s'il y en a (leur condensat doit être celui du
     // contenu), sinon directement sur le contenu.
@@ -298,7 +313,7 @@ fn verify_inner(
         }
         None => content.to_vec(),
     };
-    let leaf = CertificateDer::from(signer_der);
+    let leaf = CertificateDer::from(signer_der.clone());
     let ee = EndEntityCert::try_from(&leaf).ok()?;
     let algs = signature_algs(
         &signer_info.signature_algorithm.oid,
@@ -348,10 +363,13 @@ fn verify_inner(
             return verdict(SmimeState::TimeMismatch);
         }
     }
-    verdict(SmimeState::Valid)
+    let certs = std::iter::once(signer_der)
+        .chain(intermediates.iter().map(|c| c.to_vec()))
+        .collect();
+    verdict_with(SmimeState::Valid, certs)
 }
 
-fn digest_of(oid: &ObjectIdentifier, content: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn digest_of(oid: &ObjectIdentifier, content: &[u8]) -> Option<Vec<u8>> {
     match *oid {
         SHA256 => Some(Sha256::digest(content).to_vec()),
         SHA384 => Some(Sha384::digest(content).to_vec()),
@@ -436,6 +454,10 @@ pub struct SmimeInspection {
     /// Contenu déchiffré, ou d'une signature opaque : à afficher à la place du corps stocké.
     pub body_text: Option<String>,
     pub body_html: Option<String>,
+    /// Signature valide : certificats à garder dans l'annuaire (pour chiffrer au signataire). Jamais envoyé à l'interface.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub signer_certs: Vec<Vec<u8>>,
 }
 
 /// Clé privée RSA à nous, avec le certificat qui la désigne dans une enveloppe CMS.
@@ -592,12 +614,14 @@ fn read_signed<A: AsRef<[TrustAnchor<'static>]>>(
     now: UnixTime,
 ) -> SmimeInspection {
     match shape {
-        Shape::Signed { content, signature } => SmimeInspection {
-            signature: Some(
-                verify(&signature, Some(&content), envelope, roots().as_ref(), now).signature,
-            ),
-            ..Default::default()
-        },
+        Shape::Signed { content, signature } => {
+            let v = verify(&signature, Some(&content), envelope, roots().as_ref(), now);
+            SmimeInspection {
+                signature: Some(v.signature),
+                signer_certs: v.certs,
+                ..Default::default()
+            }
+        }
         Shape::Opaque { cms } => {
             let v = verify(&cms, None, envelope, roots().as_ref(), now);
             let (body_text, body_html) = v
@@ -606,6 +630,7 @@ fn read_signed<A: AsRef<[TrustAnchor<'static>]>>(
                 .unwrap_or_default();
             SmimeInspection {
                 signature: Some(v.signature),
+                signer_certs: v.certs,
                 body_text,
                 body_html,
                 ..Default::default()
@@ -687,7 +712,7 @@ pub async fn inspect(
     let step = tokio::task::spawn_blocking(move || analyse(&raw, system_roots, UnixTime::now()))
         .await
         .map_err(interrupted)?;
-    Ok(match step {
+    let inspection = match step {
         None => None,
         Some(Step::Done(r)) => Some(r),
         Some(Step::Decrypt {
@@ -705,23 +730,32 @@ pub async fn inspect(
                 .map_err(interrupted)?,
             )
         }
-    })
+    };
+    if let Some(certs) = inspection
+        .as_ref()
+        .map(|i| &i.signer_certs)
+        .filter(|c| !c.is_empty())
+    {
+        // Annuaire : le certificat d'une signature valide servira à chiffrer au signataire. Sans effet sur l'affichage.
+        if let Err(e) = crate::smime_store::remember_signer(pool, certs).await {
+            tracing::warn!("S/MIME certificate not kept: {e}");
+        }
+    }
+    Ok(inspection)
 }
 
+/// Fixtures S/MIME partagées par les tests (lecture, annuaire, envoi) : `tests/fixtures/smime`, voir `generate.sh`.
 #[cfg(test)]
-mod tests {
+pub(crate) mod testkit {
     use super::*;
 
-    fn now() -> UnixTime {
-        UnixTime::since_unix_epoch(std::time::Duration::from_secs(1_800_000_000))
-    }
-
-    fn fixture(name: &str) -> Vec<u8> {
+    pub fn fixture(name: &str) -> Vec<u8> {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/smime");
         std::fs::read(dir.join(name)).unwrap()
     }
 
-    fn ca() -> Vec<TrustAnchor<'static>> {
+    /// L'autorité de test, seule ancre de confiance.
+    pub fn ca() -> Vec<TrustAnchor<'static>> {
         let pem = String::from_utf8(fixture("ca.pem")).unwrap();
         let b64: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
         let der = {
@@ -732,6 +766,31 @@ mod tests {
         };
         let cert = CertificateDer::from(der);
         vec![webpki::anchor_from_trusted_cert(&cert).unwrap().to_owned()]
+    }
+
+    /// Certificat d'alice@example.org, sa chaîne et sa clé (fichier PKCS#12 de test).
+    pub fn alice() -> crate::smime_store::Own {
+        use rsa::pkcs8::DecodePrivateKey;
+        let b = crate::smime_store::open_p12(&fixture("modern.p12"), "secret").unwrap();
+        crate::smime_store::Own {
+            cert: Certificate::from_der(&b.leaf).unwrap(),
+            chain: b
+                .chain
+                .iter()
+                .map(|c| Certificate::from_der(c).unwrap())
+                .collect(),
+            key: Some(rsa::PrivateKey::from_pkcs8_der(&b.key).unwrap()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testkit::{ca, fixture};
+    use super::*;
+
+    fn now() -> UnixTime {
+        UnixTime::since_unix_epoch(std::time::Duration::from_secs(1_800_000_000))
     }
 
     fn state(raw: &[u8], anchors: &[TrustAnchor<'static>]) -> SmimeState {

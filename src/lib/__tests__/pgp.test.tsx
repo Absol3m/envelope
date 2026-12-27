@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { PgpBanner } from "@/components/PgpStatus";
-import type { DetailMessage, PgpInspection } from "@/lib/api";
+import type { DetailMessage, OutgoingMessage, PgpInspection } from "@/lib/api";
 import { i18next } from "@/lib/i18n";
 import { demoBackend } from "@/lib/mock";
 import { BackendError } from "@/lib/backendError";
@@ -72,12 +72,12 @@ describe("PGP", () => {
       const sendEmail = vi.fn(() => Promise.reject(refused));
       useMail.setState({ backend: { ...demoBackend, demo: false, can: FULL_CAPABILITIES, sendEmail } as Backend, toasts: [] });
       const draft = { ...emptyDraft("a"), to: [{ address: "bob@x.fr", name: null }], subject: "S", html: "<p>x</p>", pgpSign: true, pgpEncrypt: true, pgpPassphrase: "sésame" };
-      expect(toOutgoing(draft)).toMatchObject({ pgpSign: true, pgpEncrypt: true });
+      expect(toOutgoing(draft)).toMatchObject({ sign: true, encrypt: true, technology: "open_pgp" });
       expect(JSON.stringify(toOutgoing(draft))).not.toContain("sésame");
       useComposer.setState({ draft });
       useComposer.getState().send(true);
       await vi.advanceTimersByTimeAsync(5100);
-      expect(sendEmail).toHaveBeenCalledWith("a", expect.objectContaining({ pgpSign: true }), "sésame");
+      expect(sendEmail).toHaveBeenCalledWith("a", expect.objectContaining({ sign: true }), "sésame");
       const reopened = useComposer.getState().draft;
       expect(reopened).toMatchObject({ pgpAskPassphrase: true, pgpSign: true });
       expect(reopened?.pgpPassphrase).toBeUndefined();
@@ -85,5 +85,30 @@ describe("PGP", () => {
       vi.useRealTimers();
       useComposer.setState({ draft: null });
     }
+  });
+
+  it("S/MIME : mêmes interrupteurs, technologie transmise, mot de passe redemandé sur refus", async () => {
+    vi.useFakeTimers();
+    try {
+      const refused = new BackendError({ code: "smime.password_required", args: {}, message: "locked" });
+      const sendEmail = vi.fn(() => Promise.reject(refused));
+      useMail.setState({ backend: { ...demoBackend, demo: false, can: FULL_CAPABILITIES, sendEmail } as Backend, toasts: [] });
+      const draft = { ...emptyDraft("a"), to: [{ address: "bob@x.fr", name: null }], subject: "S", html: "<p>x</p>", pgpSign: true, pgpEncrypt: true, smime: true };
+      expect(toOutgoing(draft)).toMatchObject({ sign: true, encrypt: true, technology: "smime" });
+      expect(toOutgoing({ ...draft, smime: undefined })).toMatchObject({ technology: "open_pgp" });
+      useComposer.setState({ draft });
+      useComposer.getState().send(true);
+      await vi.advanceTimersByTimeAsync(5100);
+      expect(useComposer.getState().draft).toMatchObject({ pgpAskPassphrase: true, smime: true });
+    } finally {
+      vi.useRealTimers();
+      useComposer.setState({ draft: null });
+    }
+  });
+
+  it("démo : S/MIME exige notre certificat, puis celui de chaque destinataire", async () => {
+    const out = (over: Partial<OutgoingMessage>) => ({ ...toOutgoing({ ...emptyDraft("pro"), to: [{ address: "bob@x.fr", name: null }], subject: "S", html: "<p>x</p>" }), ...over });
+    await expect(demoBackend.sendEmail("pro", out({ sign: true, technology: "smime" }))).rejects.toThrow();
+    expect(await demoBackend.smimeRecipientCert("bob@x.fr")).toBeNull();
   });
 });

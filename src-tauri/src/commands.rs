@@ -539,7 +539,7 @@ pub async fn send_email(
     }
 }
 
-/// Signe et chiffre le message s'il le demande (OpenPGP) ; `None` : message ordinaire. Un échec (clé manquante,
+/// Signe et chiffre le message s'il le demande (OpenPGP ou S/MIME) ; `None` : message ordinaire. Un échec (clé manquante,
 /// phrase secrète) arrête tout : un message demandé chiffré ou signé ne part jamais en clair.
 async fn seal(
     state: &AppState,
@@ -547,11 +547,18 @@ async fn seal(
     message: &OutgoingMessage,
     passphrase: Option<&str>,
 ) -> Result<Option<smtp::Sealed>> {
-    if !message.wants_pgp() {
+    if !message.wants_seal() {
         return Ok(None);
     }
     let acct = account::get(&state.db, account_id).await?;
-    let built = crate::pgp_send::prepare(&state.db, &acct, message, passphrase).await?;
+    let built = match message.technology {
+        smtp::SealTech::OpenPgp => {
+            crate::pgp_send::prepare(&state.db, &acct, message, passphrase).await?
+        }
+        smtp::SealTech::Smime => {
+            crate::smime_send::prepare(&state.db, &acct, message, passphrase).await?
+        }
+    };
     Ok(Some(smtp::Sealed::of(&built)))
 }
 
@@ -896,6 +903,15 @@ pub async fn smime_import_pick(
     crate::smime_store::import_p12(&state.db, data, password, protect)
         .await
         .map(Some)
+}
+
+/// Empreinte du certificat S/MIME qui servirait à chiffrer pour `email` (`None` : aucun, l'envoi chiffré échouerait).
+#[tauri::command]
+pub async fn smime_recipient_cert(
+    state: State<'_, AppState>,
+    email: String,
+) -> Result<Option<String>> {
+    crate::smime_store::recipient_fingerprint(&state.db, &email).await
 }
 
 #[tauri::command]

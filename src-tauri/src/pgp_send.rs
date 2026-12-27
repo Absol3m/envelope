@@ -13,18 +13,6 @@ use crate::mail::account::{self, Account};
 use crate::mail::smtp::{self, OutgoingMessage, Seal};
 use crate::pgp_store;
 
-fn address(a: &str) -> Result<String> {
-    let m: lettre::message::Mailbox = a.parse().map_err(|e| {
-        AppError::Invalid(msg!(
-            "address.invalid_named",
-            "invalid address “{address}”: {detail}",
-            address = a,
-            detail = e
-        ))
-    })?;
-    Ok(m.email.to_string().to_lowercase())
-}
-
 /// Construit le message signé et/ou chiffré demandé par `out`. `passphrase` : phrase de la clé de signature saisie
 /// à l'instant (sinon celle que l'application a retenue, voir `pgp_store`).
 pub async fn prepare(
@@ -52,7 +40,7 @@ pub async fn prepare(
         signer: None,
         recipients: Vec::new(),
     };
-    if out.pgp_sign {
+    if out.sign {
         let key = pgp_store::secret_key(&own, passphrase)
             .await?
             .ok_or_else(|| {
@@ -63,14 +51,8 @@ pub async fn prepare(
             })?;
         seal.signer = Some((key.key, key.passphrase));
     }
-    if out.pgp_encrypt {
-        // Notre adresse y figure d'avance : elle est chiffrée une seule fois, avec notre propre clé (ajoutée ensuite).
-        let mut seen = std::collections::HashSet::from([from.clone()]);
-        for a in out.to.iter().chain(&out.cc).chain(&out.bcc) {
-            let email = address(a)?;
-            if !seen.insert(email.clone()) {
-                continue;
-            }
+    if out.encrypt {
+        for email in smtp::seal_recipients(out, &from)? {
             let (_, key) = pgp_store::recipient_key(pool, &email)
                 .await?
                 .ok_or_else(|| {
@@ -91,7 +73,7 @@ pub async fn prepare(
     let typed = passphrase.filter(|p| !p.is_empty());
     let message = smtp::build_sealed(account, out, &seal)?;
     // La phrase a servi : on la garde quelques minutes (comme au déchiffrement), pas plus.
-    if let (Some(p), true) = (typed, out.pgp_sign) {
+    if let (Some(p), true) = (typed, out.sign) {
         pgp_store::remember_passphrase(&own, p);
     }
     Ok(message)

@@ -193,7 +193,7 @@
   },
   "smime": {
     "title": "S/MIME certificates",
-    "hint": "Import your certificate and private key (a .p12 or .pfx file) to read encrypted messages. The key is stored in your system keychain, never in the database; decrypted messages are never saved or indexed.",
+    "hint": "Import your certificate and private key (a .p12 or .pfx file) to sign messages and to read and send encrypted ones. The key is stored in your system keychain, never in the database; decrypted messages are never saved or indexed.",
     "empty": "No certificates yet.",
     "validity": "Valid {{from}} → {{to}}",
     "protected": "Password required",
@@ -206,6 +206,9 @@
     "protect": "Keep the key locked by this password: ask for it when I open an encrypted message (recommended)",
     "import": "Import a certificate file…",
     "imported": "Certificate imported: {{name}}",
-    "importFailed": "Couldn't import the certificate: {{error}}"
+    "importFailed": "Couldn't import the certificate: {{error}}",
+    "mine": "Your certificates",
+    "contacts": "Correspondents' certificates",
+    "contactsHint": "Learned from valid signatures in messages you opened; used to encrypt to these people."
   }
 }

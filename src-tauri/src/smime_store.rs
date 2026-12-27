@@ -59,13 +59,13 @@ fn unsupported_key() -> AppError {
 }
 
 /// Contenu d'un fichier PKCS#12 : certificat, intermédiaires et clé (PKCS#8, jamais journalisée).
-struct Bundle {
-    leaf: Vec<u8>,
-    chain: Vec<Vec<u8>>,
-    key: Zeroizing<Vec<u8>>,
+pub(crate) struct Bundle {
+    pub(crate) leaf: Vec<u8>,
+    pub(crate) chain: Vec<Vec<u8>>,
+    pub(crate) key: Zeroizing<Vec<u8>>,
 }
 
-fn open_p12(data: &[u8], password: &str) -> Result<Bundle> {
+pub(crate) fn open_p12(data: &[u8], password: &str) -> Result<Bundle> {
     let store = KeyStore::from_pkcs12(data, password, Pkcs12ImportPolicy::Strict).map_err(|e| {
         // La somme de contrôle (MAC) ne correspond que si le mot de passe est faux.
         if e.to_string().contains("MAC") {
@@ -82,6 +82,24 @@ fn open_p12(data: &[u8], password: &str) -> Result<Bundle> {
         chain: certs.collect(),
         key: Zeroizing::new(chain.key().as_der().to_vec()),
     })
+}
+
+/// Colonne `chain` : certificats intermédiaires (DER) en base64, liste JSON.
+fn encode_chain(chain: &[Vec<u8>]) -> Result<String> {
+    let b64: Vec<String> = chain
+        .iter()
+        .map(|c| base64::engine::general_purpose::STANDARD.encode(c))
+        .collect();
+    Ok(serde_json::to_string(&b64)?)
+}
+
+fn decode_chain(json: &str) -> Vec<Certificate> {
+    serde_json::from_str::<Vec<String>>(json)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
+        .filter_map(|d| Certificate::from_der(&d).ok())
+        .collect()
 }
 
 fn fingerprint_of(der: &[u8]) -> String {
@@ -135,11 +153,6 @@ pub async fn import_p12(
     let fp = fingerprint_of(&bundle.leaf);
     let emails = crate::smime::cert_emails(&cert);
     let validity = &cert.tbs_certificate.validity;
-    let chain: Vec<String> = bundle
-        .chain
-        .iter()
-        .map(|c| base64::engine::general_purpose::STANDARD.encode(c))
-        .collect();
     secrets::store_key_secret(KeyKind::Smime, &fp, sealed).await?;
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "INSERT INTO smime_certs (fingerprint, der, chain, subject, emails, has_secret, protected, not_before, not_after, added_at) \
@@ -150,7 +163,7 @@ pub async fn import_p12(
     )))
     .bind(&fp)
     .bind(&bundle.leaf)
-    .bind(serde_json::to_string(&chain)?)
+    .bind(encode_chain(&bundle.chain)?)
     .bind(cert.tbs_certificate.subject.to_string())
     .bind(serde_json::to_string(&emails)?)
     .bind(protect)
@@ -159,6 +172,35 @@ pub async fn import_p12(
     .bind(crate::clock::now())
     .fetch_one(pool)
     .await?)
+}
+
+/// Ouvre une clé privée lue dans le trousseau (PKCS#8 base64, chiffrée par le mot de passe si `protected`). `None` :
+/// mot de passe manquant ou faux, ou clé illisible. Un mot de passe qui l'a ouverte est gardé quelques minutes.
+fn open_key(
+    fingerprint: &str,
+    protected: bool,
+    b64: &str,
+    pass: Option<&str>,
+) -> Option<rsa::PrivateKey> {
+    let bytes = Zeroizing::new(base64::engine::general_purpose::STANDARD.decode(b64).ok()?);
+    if !protected {
+        return rsa::PrivateKey::from_pkcs8_der(&bytes).ok();
+    }
+    let p = pass?;
+    let doc = EncryptedPrivateKeyInfoRef::try_from(bytes.as_slice())
+        .ok()?
+        .decrypt(p.as_bytes())
+        .ok()?;
+    let key = rsa::PrivateKey::from_pkcs8_der(doc.as_bytes()).ok()?;
+    crate::pgp_store::remember_passphrase(fingerprint, p);
+    Some(key)
+}
+
+/// Mot de passe à essayer pour la clé `fingerprint` : saisi à l'instant, sinon gardé en mémoire.
+fn password_for(fingerprint: &str, typed: Option<&str>) -> Option<String> {
+    typed
+        .map(str::to_string)
+        .or_else(|| crate::pgp_store::cached_passphrase(fingerprint))
 }
 
 /// Nos clés privées RSA **désignées par ces destinataires**, avec le mot de passe connu (saisi à l'instant, sinon gardé
@@ -186,9 +228,7 @@ pub async fn own_keys(
             continue;
         }
         if let Some(b64) = secrets::load_key_secret(KeyKind::Smime, &fingerprint).await? {
-            let pass = typed
-                .map(str::to_string)
-                .or_else(|| crate::pgp_store::cached_passphrase(&fingerprint));
+            let pass = password_for(&fingerprint, typed);
             sealed.push((fingerprint, cert, protected, b64, pass));
         }
     }
@@ -196,32 +236,127 @@ pub async fn own_keys(
     tokio::task::spawn_blocking(move || {
         sealed
             .into_iter()
-            .map(|(fingerprint, cert, protected, b64, pass)| {
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(b64)
-                    .ok()
-                    .map(Zeroizing::new);
-                let secret = bytes.and_then(|bytes| {
-                    if protected {
-                        let p = pass.as_deref()?;
-                        let doc = EncryptedPrivateKeyInfoRef::try_from(bytes.as_slice())
-                            .ok()?
-                            .decrypt(p.as_bytes())
-                            .ok()?;
-                        let key = rsa::PrivateKey::from_pkcs8_der(doc.as_bytes()).ok()?;
-                        // Le mot de passe a ouvert la clé : on le garde quelques minutes.
-                        crate::pgp_store::remember_passphrase(&fingerprint, p);
-                        Some(key)
-                    } else {
-                        rsa::PrivateKey::from_pkcs8_der(&bytes).ok()
-                    }
-                });
-                crate::smime::OwnKey { cert, secret }
-            })
+            .map(
+                |(fingerprint, cert, protected, b64, pass)| crate::smime::OwnKey {
+                    secret: open_key(&fingerprint, protected, &b64, pass.as_deref()),
+                    cert,
+                },
+            )
             .collect()
     })
     .await
     .map_err(crate::smime::interrupted)
+}
+
+/// Garde dans l'annuaire le certificat d'une signature valide (`certs` : celui du signataire, puis les autres joints),
+/// pour pouvoir chiffrer à son titulaire. Un certificat déjà connu (le nôtre compris) n'est pas modifié ; le cas courant
+/// (message rouvert) ne coûte qu'une lecture.
+pub async fn remember_signer(pool: &SqlitePool, certs: &[Vec<u8>]) -> Result<()> {
+    let Some((leaf, chain)) = certs.split_first() else {
+        return Ok(());
+    };
+    let fingerprint = fingerprint_of(leaf);
+    let known: Option<i64> = sqlx::query_scalar("SELECT 1 FROM smime_certs WHERE fingerprint = ?")
+        .bind(&fingerprint)
+        .fetch_optional(pool)
+        .await?;
+    let Ok(cert) = Certificate::from_der(leaf) else {
+        return Ok(());
+    };
+    let emails = crate::smime::cert_emails(&cert);
+    if known.is_some() || emails.is_empty() {
+        return Ok(());
+    }
+    let validity = &cert.tbs_certificate.validity;
+    sqlx::query(
+        "INSERT INTO smime_certs (fingerprint, der, chain, subject, emails, has_secret, protected, not_before, not_after, added_at) \
+         VALUES (?,?,?,?,?,0,0,?,?,?) ON CONFLICT(fingerprint) DO NOTHING",
+    )
+    .bind(fingerprint)
+    .bind(leaf)
+    .bind(encode_chain(chain)?)
+    .bind(cert.tbs_certificate.subject.to_string())
+    .bind(serde_json::to_string(&emails)?)
+    .bind(unix(&validity.not_before))
+    .bind(unix(&validity.not_after))
+    .bind(crate::clock::now())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[derive(sqlx::FromRow)]
+struct CertRow {
+    fingerprint: String,
+    der: Vec<u8>,
+    chain: String,
+    protected: bool,
+}
+
+/// Certificat en cours de validité pour `email` (le plus durable s'il y en a plusieurs) ; `own` : seulement ceux dont
+/// on a la clé privée.
+async fn cert_for(pool: &SqlitePool, email: &str, own: bool) -> Result<Option<CertRow>> {
+    Ok(sqlx::query_as(
+        "SELECT fingerprint, der, chain, protected FROM smime_certs \
+         WHERE EXISTS (SELECT 1 FROM json_each(smime_certs.emails) WHERE value = ?1) \
+           AND not_before <= ?2 AND not_after > ?2 AND (?3 = 0 OR has_secret = 1) \
+         ORDER BY has_secret DESC, not_after DESC LIMIT 1",
+    )
+    .bind(email.to_lowercase())
+    .bind(crate::clock::now())
+    .bind(own)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// Empreinte du certificat qui servirait à chiffrer pour `email` (aperçu du composer).
+pub async fn recipient_fingerprint(pool: &SqlitePool, email: &str) -> Result<Option<String>> {
+    Ok(cert_for(pool, email, false).await?.map(|r| r.fingerprint))
+}
+
+/// Certificat pour chiffrer à `email`.
+pub async fn recipient_cert(pool: &SqlitePool, email: &str) -> Result<Option<Certificate>> {
+    Ok(cert_for(pool, email, false)
+        .await?
+        .and_then(|r| Certificate::from_der(&r.der).ok()))
+}
+
+/// Notre certificat pour une adresse, sa chaîne et sa clé privée ouverte (`None` : pas demandée, ou verrouillée).
+pub struct Own {
+    pub cert: Certificate,
+    pub chain: Vec<Certificate>,
+    pub key: Option<rsa::PrivateKey>,
+}
+
+/// Notre certificat pour `email` ; `with_key` : ouvrir aussi la clé (seulement pour signer : le trousseau n'est pas lu
+/// pour un message seulement chiffré).
+pub async fn own_cert(
+    pool: &SqlitePool,
+    email: &str,
+    with_key: bool,
+    typed: Option<&str>,
+) -> Result<Option<Own>> {
+    let Some(row) = cert_for(pool, email, true).await? else {
+        return Ok(None);
+    };
+    let cert = Certificate::from_der(&row.der).map_err(|_| invalid_p12())?;
+    let mut key = None;
+    if with_key {
+        if let Some(b64) = secrets::load_key_secret(KeyKind::Smime, &row.fingerprint).await? {
+            let pass = password_for(&row.fingerprint, typed);
+            let (fp, protected) = (row.fingerprint.clone(), row.protected);
+            key = tokio::task::spawn_blocking(move || {
+                open_key(&fp, protected, &b64, pass.as_deref())
+            })
+            .await
+            .map_err(crate::smime::interrupted)?;
+        }
+    }
+    Ok(Some(Own {
+        cert,
+        chain: decode_chain(&row.chain),
+        key,
+    }))
 }
 
 /// Supprime toutes les clés privées S/MIME (réinitialisation de l'application) : trousseau et annuaire.
@@ -250,11 +385,7 @@ pub async fn delete(pool: &SqlitePool, fingerprint: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn fixture(name: &str) -> Vec<u8> {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/smime");
-        std::fs::read(dir.join(name)).unwrap()
-    }
+    use crate::smime::testkit::{alice, ca, fixture};
 
     #[test]
     fn fichier_pkcs12_moderne_et_ancien() {
@@ -271,10 +402,10 @@ mod tests {
     }
 
     fn own_key(secret_locked: bool) -> crate::smime::OwnKey {
-        let b = open_p12(&fixture("modern.p12"), "secret").unwrap();
+        let a = alice();
         crate::smime::OwnKey {
-            cert: Certificate::from_der(&b.leaf).unwrap(),
-            secret: (!secret_locked).then(|| rsa::PrivateKey::from_pkcs8_der(&b.key).unwrap()),
+            cert: a.cert,
+            secret: a.key.filter(|_| !secret_locked),
         }
     }
 
@@ -320,27 +451,69 @@ mod tests {
         else {
             panic!("pas chiffré");
         };
-        let ca = {
-            use base64::Engine;
-            let pem = String::from_utf8(fixture("ca.pem")).unwrap();
-            let b64: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
-            let der = rustls::pki_types::CertificateDer::from(
-                base64::engine::general_purpose::STANDARD
-                    .decode(b64)
-                    .unwrap(),
-            );
-            vec![webpki::anchor_from_trusted_cert(&der).unwrap().to_owned()]
-        };
         let now = rustls::pki_types::UnixTime::since_unix_epoch(std::time::Duration::from_secs(
             1_800_000_000,
         ));
-        let r = crate::smime::open_encrypted(&cms, &[own_key(false)], &envelope, || ca, now);
+        let r = crate::smime::open_encrypted(&cms, &[own_key(false)], &envelope, ca, now);
         assert!(r.encrypted && r.error.is_none());
         assert_eq!(
             r.signature.map(|s| s.state),
             Some(crate::smime::SmimeState::Valid)
         );
         assert!(r.body_text.unwrap_or_default().contains("Bonjour Bob"));
+    }
+
+    #[tokio::test]
+    async fn annuaire_releve_le_signataire_sans_toucher_a_nos_certificats() {
+        use der::Encode;
+        let pool = crate::db::init_memory().await.unwrap();
+        let b = open_p12(&fixture("modern.p12"), "secret").unwrap();
+        let ca = Certificate::from_der(&b.chain[0])
+            .unwrap()
+            .to_der()
+            .unwrap();
+        crate::smime_store::remember_signer(&pool, &[b.leaf.clone(), ca])
+            .await
+            .unwrap();
+        let fp = fingerprint_of(&b.leaf);
+        assert_eq!(
+            recipient_fingerprint(&pool, "Alice@Example.org")
+                .await
+                .unwrap(),
+            Some(fp.clone())
+        );
+        assert!(recipient_fingerprint(&pool, "bob@example.org")
+            .await
+            .unwrap()
+            .is_none());
+        // Un correspondant n'est pas un certificat à nous : rien pour signer.
+        assert!(own_cert(&pool, "alice@example.org", false, None)
+            .await
+            .unwrap()
+            .is_none());
+        // Déjà connu comme le nôtre : la ligne n'est pas rétrogradée.
+        sqlx::query("UPDATE smime_certs SET has_secret = 1 WHERE fingerprint = ?")
+            .bind(&fp)
+            .execute(&pool)
+            .await
+            .unwrap();
+        remember_signer(&pool, std::slice::from_ref(&b.leaf))
+            .await
+            .unwrap();
+        let own = own_cert(&pool, "alice@example.org", false, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(own.chain.len(), 1, "la chaîne relevée est gardée");
+        // Expiré : plus proposé.
+        sqlx::query("UPDATE smime_certs SET not_after = 1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(recipient_fingerprint(&pool, "alice@example.org")
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[test]

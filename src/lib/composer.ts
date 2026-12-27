@@ -63,8 +63,9 @@ interface ComposerState {
   undoSend(): boolean;
 }
 
-/** Le moteur a refusé la phrase secrète de la clé de signature (absente ou fausse) : on rouvre le brouillon avec le champ. */
-const passphraseRefused = (e: unknown) => e instanceof BackendError && e.wire.code === "pgp.passphrase_required";
+/** Le moteur a refusé la phrase secrète de la clé de signature (ou le mot de passe du certificat S/MIME), absente ou
+ *  fausse : on rouvre le brouillon avec le champ. */
+const passphraseRefused = (e: unknown) => e instanceof BackendError && (e.wire.code === "pgp.passphrase_required" || e.wire.code === "smime.password_required");
 /** Le même brouillon, avec le champ de la phrase secrète affiché et vide. */
 const askingPassphrase = (d: Draft): Draft => ({ ...d, pgpAskPassphrase: true, pgpPassphrase: undefined });
 

@@ -193,7 +193,7 @@
   },
   "smime": {
     "title": "Certificats S/MIME",
-    "hint": "Importe ton certificat et ta clé privée (fichier .p12 ou .pfx) pour lire les messages chiffrés. La clé est gardée dans le trousseau du système, jamais en base ; les messages déchiffrés ne sont jamais enregistrés ni indexés.",
+    "hint": "Importez votre certificat et votre clé privée (fichier .p12 ou .pfx) pour signer vos messages, lire et envoyer des messages chiffrés. La clé est gardée dans le trousseau du système, jamais en base ; les messages déchiffrés ne sont jamais enregistrés ni indexés.",
     "empty": "Aucun certificat pour l'instant.",
     "validity": "Valide du {{from}} au {{to}}",
     "protected": "Mot de passe demandé",
@@ -206,6 +206,9 @@
     "protect": "Garder la clé verrouillée par ce mot de passe : le demander quand j'ouvre un message chiffré (recommandé)",
     "import": "Importer un fichier de certificat…",
     "imported": "Certificat importé : {{name}}",
-    "importFailed": "Impossible d'importer le certificat : {{error}}"
+    "importFailed": "Impossible d'importer le certificat : {{error}}",
+    "mine": "Vos certificats",
+    "contacts": "Certificats des correspondants",
+    "contactsHint": "Relevés sur les signatures valides des messages ouverts ; servent à chiffrer pour ces personnes."
   }
 }

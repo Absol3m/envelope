@@ -75,11 +75,20 @@
   "sendCancelled": "Send cancelled",
   "scheduledAt": "Scheduled — {{when}}",
   "pgp": {
-    "sign": "Sign with OpenPGP",
-    "encrypt": "Encrypt with OpenPGP",
     "noOwnKey": "No OpenPGP key is set for {{email}}. Choose one in Settings › Security.",
     "missing_one": "No accepted OpenPGP key for {{list}}: the message can't be encrypted.",
     "missing_other": "No accepted OpenPGP key for {{list}}: the message can't be encrypted.",
     "passphrase": "Key passphrase"
+  },
+  "seal": {
+    "sign": "Sign",
+    "encrypt": "Encrypt",
+    "technology": "Security"
+  },
+  "smime": {
+    "noOwnCert": "No valid S/MIME certificate with its private key for {{email}}. Import one in Settings › Security.",
+    "missing_one": "No S/MIME certificate for {{list}}: the message can't be encrypted. A certificate is learned when you open a signed message from that person.",
+    "missing_other": "No S/MIME certificate for {{list}}: the message can't be encrypted. A certificate is learned when you open a signed message from that person.",
+    "password": "Certificate password"
   }
 }

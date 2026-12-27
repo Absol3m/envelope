@@ -8,7 +8,7 @@ import { useMail } from "../store";
 
 let scheduleSend: ReturnType<typeof vi.fn>;
 let cancelScheduled: ReturnType<typeof vi.fn>;
-const queued: OutgoingMessage = { to: ["Bob <bob@x.fr>"], cc: [], bcc: [], subject: "Devis", bodyText: "Bonjour", bodyHtml: "<p>Bonjour</p>", references: [], attachments: [], draftId: "d-1", pgpSign: false, pgpEncrypt: false };
+const queued: OutgoingMessage = { to: ["Bob <bob@x.fr>"], cc: [], bcc: [], subject: "Devis", bodyText: "Bonjour", bodyHtml: "<p>Bonjour</p>", references: [], attachments: [], draftId: "d-1", sign: false, encrypt: false, technology: "open_pgp" };
 
 beforeEach(() => {
   scheduleSend = vi.fn(() => Promise.resolve(42));

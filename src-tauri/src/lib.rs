@@ -29,6 +29,7 @@ mod reminders;
 mod rules;
 mod scheduled;
 mod smime;
+mod smime_send;
 mod smime_store;
 mod templates;
 mod tls;
@@ -266,6 +267,7 @@ pub fn run() {
             commands::smime_list_certs,
             commands::smime_import_pick,
             commands::smime_delete_cert,
+            commands::smime_recipient_cert,
             commands::set_thread_read,
             commands::set_thread_starred,
             commands::move_thread,

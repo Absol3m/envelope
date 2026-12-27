@@ -10,7 +10,7 @@ use ts_rs::TS;
 use crate::error::{AppError, Result};
 use crate::mail::account::{self, Account, Credential, Security};
 
-#[derive(Debug, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export, optional_fields)]
 #[serde(rename_all = "camelCase")]
 pub struct OutgoingMessage {
@@ -34,23 +34,36 @@ pub struct OutgoingMessage {
     /// Adresse d'expéditeur : celle du compte (défaut) ou l'un de ses alias.
     #[serde(default)]
     pub from_email: Option<String>,
-    /// Signer (OpenPGP) avec la clé associée à l'adresse d'expéditeur.
+    /// Signer avec la clé (ou le certificat) de l'adresse d'expéditeur (envois programmés avant S/MIME : migration 0037).
     #[serde(default)]
-    pub pgp_sign: bool,
-    /// Chiffrer (OpenPGP) pour tous les destinataires et pour l'expéditeur.
+    pub sign: bool,
+    /// Chiffrer pour tous les destinataires et pour l'expéditeur.
     #[serde(default)]
-    pub pgp_encrypt: bool,
+    pub encrypt: bool,
+    /// Technologie de la signature et du chiffrement.
+    #[serde(default)]
+    pub technology: SealTech,
+}
+
+/// Technologie de signature et de chiffrement d'un message.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum SealTech {
+    #[default]
+    OpenPgp,
+    Smime,
 }
 
 impl OutgoingMessage {
-    /// Le message doit-il être signé ou chiffré ?
-    pub fn wants_pgp(&self) -> bool {
-        self.pgp_sign || self.pgp_encrypt
+    /// Le message doit-il être signé ou chiffré ? Il ne part alors jamais par le chemin en clair.
+    pub fn wants_seal(&self) -> bool {
+        self.sign || self.encrypt
     }
 }
 
 /// Pièce jointe fournie par l'interface (contenu en base64).
-#[derive(Debug, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct OutgoingAttachment {
@@ -142,6 +155,20 @@ fn mailbox(s: &str) -> Result<Mailbox> {
             detail = e
         ))
     })
+}
+
+/// Adresses à qui chiffrer : destinataires (To, Cc, Bcc) en minuscules, sans doublon ni l'expéditeur `from` (chiffré
+/// une seule fois, avec sa propre clé ou son propre certificat, ajouté à part).
+pub fn seal_recipients(out: &OutgoingMessage, from: &str) -> Result<Vec<String>> {
+    let mut seen = std::collections::HashSet::from([from.to_string()]);
+    let mut list = Vec::new();
+    for a in out.to.iter().chain(&out.cc).chain(&out.bcc) {
+        let email = mailbox(a)?.email.to_string().to_lowercase();
+        if seen.insert(email.clone()) {
+            list.push(email);
+        }
+    }
+    Ok(list)
 }
 
 fn bracket(id: &str) -> String {
@@ -257,6 +284,15 @@ impl Body {
         }
         .map_err(smtp_err)
     }
+    /// Octets signés d'une signature détachée : le corps tel qu'il sera écrit, sans le CRLF qui précède la frontière
+    /// (il appartient à celle-ci, RFC 1847).
+    fn signable(&self) -> Vec<u8> {
+        let mut formatted = self.formatted();
+        if formatted.ends_with(b"\r\n") {
+            formatted.truncate(formatted.len() - 2);
+        }
+        formatted
+    }
     fn add_to(self, b: lettre::message::MultiPartBuilder) -> lettre::message::MultiPart {
         match self {
             Body::Single(p) => b.singlepart(p),
@@ -329,10 +365,9 @@ pub fn build_sealed(account: &Account, out: &OutgoingMessage, seal: &Seal) -> Re
     let encrypt = !seal.recipients.is_empty();
     if let (Some((key, passphrase)), false) = (&seal.signer, encrypt) {
         // Signé seulement : `multipart/signed`, signature détachée.
-        let formatted = inner.formatted();
-        let content = formatted.strip_suffix(b"\r\n").unwrap_or(&formatted);
         let signature =
-            crate::openpgp::sign_detached(content, key, passphrase.as_deref()).map_err(seal_err)?;
+            crate::openpgp::sign_detached(&inner.signable(), key, passphrase.as_deref())
+                .map_err(seal_err)?;
         let signed = inner.add_to(MultiPart::signed(
             "application/pgp-signature".into(),
             "pgp-sha256".into(),
@@ -349,6 +384,53 @@ pub fn build_sealed(account: &Account, out: &OutgoingMessage, seal: &Seal) -> Re
             .singlepart(pgp_part("application/pgp-encrypted", "Version: 1".into())?)
             .singlepart(pgp_part("application/octet-stream", armored)?);
         inner = Body::Multi(encrypted);
+    }
+    inner.into_message(b)
+}
+
+/// Partie S/MIME (signature `smime.p7s` ou enveloppe `smime.p7m`) : DER en base64, comme l'écrivent les autres clients.
+fn smime_part(content_type: &str, filename: &str, der: Vec<u8>) -> Result<SinglePart> {
+    let ct = header::ContentType::parse(content_type).map_err(smtp_err)?;
+    let body =
+        lettre::message::Body::new_with_encoding(der, header::ContentTransferEncoding::Base64)
+            .map_err(|_| crate::smime_send::SealError::Failed)?;
+    Ok(SinglePart::builder()
+        .header(ct)
+        .header(header::ContentDisposition::attachment(filename))
+        .body(body))
+}
+
+/// Message S/MIME (RFC 8551) : signé (`multipart/signed`, signature détachée, lisible même sans S/MIME), puis chiffré
+/// (`application/pkcs7-mime`, enveloped-data) si `recipients` n'est pas vide. Signé puis chiffré, comme Thunderbird :
+/// la signature voyage dans l'enveloppe. `signer` : notre certificat, sa chaîne et sa clé (ouverte).
+pub fn build_smime(
+    account: &Account,
+    out: &OutgoingMessage,
+    signer: Option<&crate::smime_store::Own>,
+    recipients: &[x509_cert::Certificate],
+) -> Result<Message> {
+    let b = headers(account, out, false)?;
+    let mut inner = body(out)?;
+    if let Some(signer) = signer {
+        let now = std::time::Duration::from_secs(u64::try_from(crate::clock::now()).unwrap_or(0));
+        let (signature, micalg) = crate::smime_send::sign_detached(&inner.signable(), signer, now)?;
+        let signed = inner.add_to(MultiPart::signed(
+            "application/pkcs7-signature".into(),
+            micalg.into(),
+        ));
+        inner = Body::Multi(signed.singlepart(smime_part(
+            "application/pkcs7-signature; name=\"smime.p7s\"",
+            "smime.p7s",
+            signature,
+        )?));
+    }
+    if !recipients.is_empty() {
+        let der = crate::smime_send::envelope(&inner.formatted(), recipients)?;
+        inner = Body::Single(smime_part(
+            "application/pkcs7-mime; smime-type=enveloped-data; name=\"smime.p7m\"",
+            "smime.p7m",
+            der,
+        )?);
     }
     inner.into_message(b)
 }
@@ -480,8 +562,9 @@ mod tests {
             attachments,
             draft_id: None,
             from_email: None,
-            pgp_sign: false,
-            pgp_encrypt: false,
+            sign: false,
+            encrypt: false,
+            technology: SealTech::OpenPgp,
         }
     }
 
@@ -595,6 +678,99 @@ mod tests {
     }
 
     /// Relit ce que `build_sealed` écrit avec le code de lecture (`openpgp`) : signature valide, déchiffrement, texte intact.
+    /// Relit ce que `build_smime` écrit avec le code de lecture S/MIME (`smime`) : signature valide (chaîne, adresse),
+    /// déchiffrement par notre clé, texte intact.
+    mod smime_out {
+        use super::*;
+        use crate::smime::testkit::{alice, ca, fixture};
+        use crate::smime::{analyse, open_encrypted, OwnKey, SmimeState, Step};
+        use der::{Decode, Encode};
+        use rustls::pki_types::UnixTime;
+
+        fn from_alice() -> Account {
+            Account {
+                email: "alice@example.org".into(),
+                ..account()
+            }
+        }
+
+        fn message() -> OutgoingMessage {
+            let mut out = outgoing(vec![], Some("<p>Bonjour <b>Bob</b></p>"));
+            out.body_text = "Bonjour Bob, accentué : é à ç".into();
+            out
+        }
+
+        #[test]
+        fn signature_detachee_valide_et_certificat_releve() {
+            let a = alice();
+            let raw = build_smime(&from_alice(), &message(), Some(&a), &[])
+                .unwrap()
+                .formatted();
+            let text = String::from_utf8_lossy(&raw);
+            assert!(text.contains("protocol=\"application/pkcs7-signature\""));
+            assert!(text.contains("micalg=\"sha-256\""), "{text}");
+            let Some(Step::Done(r)) = analyse(&raw, ca, UnixTime::now()) else {
+                panic!("pas une signature S/MIME");
+            };
+            assert_eq!(r.signature.map(|s| s.state), Some(SmimeState::Valid));
+            // Le certificat d'alice (puis l'autorité jointe) part dans l'annuaire du destinataire.
+            assert_eq!(r.signer_certs[0], a.cert.to_der().unwrap());
+        }
+
+        #[test]
+        fn chiffre_seul_ou_signe_puis_chiffre_se_relit() {
+            let a = alice();
+            for sign in [false, true] {
+                let raw = build_smime(
+                    &from_alice(),
+                    &message(),
+                    sign.then_some(&a),
+                    std::slice::from_ref(&a.cert),
+                )
+                .unwrap()
+                .formatted();
+                let text = String::from_utf8_lossy(&raw);
+                assert!(text.contains("smime-type=enveloped-data"));
+                assert!(
+                    !text.contains("Bonjour Bob"),
+                    "jamais de clair dans un message chiffré"
+                );
+                let Some(Step::Decrypt { cms, envelope, .. }) =
+                    analyse(&raw, Vec::new, UnixTime::now())
+                else {
+                    panic!("pas chiffré");
+                };
+                let keys = [OwnKey {
+                    cert: a.cert.clone(),
+                    secret: a.key.clone(),
+                }];
+                let r = open_encrypted(&cms, &keys, &envelope, ca, UnixTime::now());
+                assert!(r.encrypted && r.error.is_none());
+                assert!(r.body_text.unwrap_or_default().contains("accentué : é à ç"));
+                assert_eq!(
+                    r.signature.map(|s| s.state),
+                    sign.then_some(SmimeState::Valid)
+                );
+            }
+        }
+
+        #[test]
+        fn certificat_sans_cle_rsa_refuse() {
+            // Certificat EC du signataire d'une fixture : impossible de lui chiffrer une clé en RSA.
+            let raw = [
+                b"From: alice@example.org\r\n".as_slice(),
+                &fixture("ec_detached.eml"),
+            ]
+            .concat();
+            let Some(Step::Done(r)) = analyse(&raw, ca, UnixTime::now()) else {
+                panic!("fixture");
+            };
+            let ec = x509_cert::Certificate::from_der(&r.signer_certs[0]).unwrap();
+            let err = build_smime(&from_alice(), &message(), None, &[ec]).unwrap_err();
+            assert!(err.to_wire().contains("smime.recipient_unsupported"));
+        }
+    }
+
     mod sealed {
         use super::*;
         use crate::openpgp::tests::keygen;

@@ -204,6 +204,8 @@ export interface Backend {
   /** Sélecteur de fichier natif puis import du PKCS#12 choisi (`null` : annulé). `protect` : la clé reste chiffrée par `password`. */
   smimeImportPick(password: string, protect: boolean): Promise<SmimeCertInfo | null>;
   smimeDeleteCert(fingerprint: string): Promise<void>;
+  /** Empreinte du certificat S/MIME qui servirait à chiffrer pour cette adresse (`null` : aucun). */
+  smimeRecipientCert(email: string): Promise<string | null>;
   lockStatus(): Promise<LockStatus>;
   unlockPassword(password: string): Promise<void>;
   /** Ouvre l'invite d'authentification du système (Touch ID, Windows Hello) ; se termine quand elle est close. */
@@ -318,6 +320,7 @@ export const tauriBackend: Backend = {
   smimeListCerts: () => invoke("smime_list_certs"),
   smimeImportPick: (password, protect) => invoke("smime_import_pick", { password, protect }),
   smimeDeleteCert: (fingerprint) => invoke("smime_delete_cert", { fingerprint }),
+  smimeRecipientCert: (email) => invoke("smime_recipient_cert", { email }),
   inlineImages: async (messageId) => {
     const ids = await invoke<Record<string, number>>("inline_images", { messageId });
     return Object.fromEntries(Object.entries(ids).map(([cid, id]) => [cid, tauriBackend.attachmentSrc(id)]));

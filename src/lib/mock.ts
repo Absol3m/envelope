@@ -20,15 +20,25 @@ const PGP_ACCEPT: PgpAcceptanceInfo[] = [];
 let SMIME_CERTS: SmimeCertInfo[] = [];
 const PGP_SIGNING: PgpSigningInfo[] = [];
 
-/** Contrôles du moteur avant d'envoyer un message OpenPGP : clé de l'expéditeur, clé acceptée de chaque destinataire. */
+/** Adresses des destinataires (« Nom <a@b.fr> » → « a@b.fr »), en minuscules. */
+const recipientsOf = (m: OutgoingMessage) => [...m.to, ...m.cc, ...m.bcc].map((raw) => (/<([^<>]+)>\s*$/.exec(raw)?.[1] ?? raw).trim().toLowerCase());
+
+/** Contrôles du moteur avant d'envoyer un message OpenPGP ou S/MIME : clé de l'expéditeur, clé de chaque destinataire. */
 async function demoSeal(accountId: string, message: OutgoingMessage): Promise<void> {
-  if (!message.pgpSign && !message.pgpEncrypt) return;
   const account = ACCOUNTS.find((a) => a.id === accountId);
   const from = (message.fromEmail ?? account?.email ?? "").toLowerCase();
+  if (!message.sign && !message.encrypt) return;
+  if (message.technology === "smime") {
+    if (!SMIME_CERTS.some((c) => c.hasSecret && c.emails.includes(from))) throw new Error(t("errors:rust.smime.no_own_cert", { address: from }));
+    if (!message.encrypt) return;
+    for (const address of recipientsOf(message)) {
+      if (!SMIME_CERTS.some((c) => c.emails.includes(address))) throw new Error(t("errors:rust.smime.no_recipient_cert", { address }));
+    }
+    return;
+  }
   if (!PGP_SIGNING.some((s) => s.accountId === accountId && s.email === from)) throw new Error(t("errors:rust.pgp.no_signing_key", { address: from }));
-  if (!message.pgpEncrypt) return;
-  for (const raw of [...message.to, ...message.cc, ...message.bcc]) {
-    const address = (/<([^<>]+)>\s*$/.exec(raw)?.[1] ?? raw).trim().toLowerCase();
+  if (!message.encrypt) return;
+  for (const address of recipientsOf(message)) {
     if (!PGP_ACCEPT.some((a) => a.email === address && a.decision !== "rejected")) throw new Error(t("errors:rust.pgp.no_recipient_key", { address }));
   }
 }
@@ -500,6 +510,7 @@ export const demoBackend: Backend = {
     SMIME_CERTS.push(c);
     return delay(c, 60);
   },
+  smimeRecipientCert: (email) => delay(SMIME_CERTS.find((c) => c.emails.includes(email.toLowerCase()))?.fingerprint ?? null, 20),
   smimeDeleteCert: (fingerprint) => { SMIME_CERTS = SMIME_CERTS.filter((c) => c.fingerprint !== fingerprint); return delay(undefined, 20); },
   lockStatus: () => delay({ ...LOCK }, 20),
   unlockPassword: (password) => (password === "demo1234" ? ((LOCK.locked = false), delay(undefined, 200)) : Promise.reject(new Error(t("demo:wrongPassword")))),

@@ -192,7 +192,12 @@
       "invalid_p12": "Ce n'est pas un fichier PKCS#12 lisible",
       "bad_password": "Mot de passe incorrect pour ce fichier",
       "unsupported_key": "Seuls les certificats RSA sont pris en charge pour l'instant",
-      "interrupted": "Opération S/MIME interrompue : {{detail}}"
+      "interrupted": "Opération S/MIME interrompue : {{detail}}",
+      "no_own_cert": "Aucun certificat S/MIME valide avec sa clé privée pour {{address}} : importez-en un dans les Réglages",
+      "no_recipient_cert": "Aucun certificat S/MIME valide pour {{address}} : il est relevé sur un message signé reçu de cette personne",
+      "password_required": "La clé S/MIME est verrouillée : son mot de passe manque ou est faux",
+      "recipient_unsupported": "Le certificat S/MIME d'un destinataire n'a pas de clé RSA : il ne permet pas de chiffrer",
+      "seal_failed": "Impossible de signer ou de chiffrer le message en S/MIME"
     }
   },
   "load": "Chargement impossible",

@@ -40,10 +40,14 @@ export interface Draft {
   lostAttachments?: string[];
   inReplyTo?: string;
   references: string[];
-  /** OpenPGP : signer avec la clé de l'adresse d'expéditeur, chiffrer pour tous les destinataires. */
+  /** Signer avec la clé (ou le certificat) de l'adresse d'expéditeur, chiffrer pour tous les destinataires. Les noms
+   *  viennent d'OpenPGP (brouillons déjà enregistrés) ; la technologie est donnée par `smime`. */
   pgpSign?: boolean;
   pgpEncrypt?: boolean;
-  /** Phrase secrète de la clé de signature, saisie pour cet envoi : en mémoire seulement, jamais enregistrée. */
+  /** Signer et chiffrer en S/MIME plutôt qu'en OpenPGP ; non défini : choisi d'après les clés disponibles. */
+  smime?: boolean;
+  /** Phrase secrète de la clé de signature (ou mot de passe du certificat S/MIME), saisie pour cet envoi : en mémoire
+   *  seulement, jamais enregistrée. */
   pgpPassphrase?: string;
   /** Le moteur a refusé la phrase (absente ou fausse) : le champ s'affiche. */
   pgpAskPassphrase?: boolean;
@@ -94,8 +98,9 @@ export function toOutgoing(d: Draft): OutgoingMessage {
     attachments: d.attachments.map((a) => ({ filename: a.name, mimeType: a.mimeType, dataBase64: a.dataBase64 })),
     draftId: d.id,
     fromEmail: d.fromEmail,
-    pgpSign: !!d.pgpSign,
-    pgpEncrypt: !!d.pgpEncrypt,
+    sign: !!d.pgpSign,
+    encrypt: !!d.pgpEncrypt,
+    technology: d.smime ? "smime" : "open_pgp",
   };
 }
 

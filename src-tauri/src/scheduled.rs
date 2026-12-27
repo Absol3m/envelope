@@ -249,7 +249,7 @@ pub async fn claim(pool: &SqlitePool, id: i64) -> Result<Option<Claimed>> {
         let message = parse(&json)?;
         let sealed = sealed_of(raw, envelope.as_deref());
         // Un message demandé signé ou chiffré ne repart jamais par le chemin en clair, même si ses colonnes sont illisibles.
-        if message.wants_pgp() && sealed.is_none() {
+        if message.wants_seal() && sealed.is_none() {
             return Err(AppError::Invalid(msg!(
                 "scheduled.sealed_missing",
                 "the signed or encrypted message is unreadable: write it again"
@@ -627,8 +627,38 @@ mod tests {
     async fn message_pgp_sans_scelle_n_est_pas_envoye_en_clair() {
         let pool = pool().await;
         let mut m = message("secret");
-        m.pgp_encrypt = true;
+        m.encrypt = true;
         let id = add(&pool, "a", now() + 60, &m, None).await.unwrap();
         assert!(claim(&pool, id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn ancien_envoi_pgp_relu_apres_migration() {
+        let pool = pool().await;
+        let id = add(&pool, "a", now() + 60, &message("secret"), None)
+            .await
+            .unwrap();
+        // Forme d'avant S/MIME (`pgpSign` / `pgpEncrypt`), puis la migration 0037 rejouée.
+        sqlx::query(
+            "UPDATE scheduled SET message = json_set(json_remove(message, '$.sign', '$.encrypt', '$.technology'), \
+             '$.pgpSign', json('true'), '$.pgpEncrypt', json('false')) WHERE id = ?",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql(include_str!("../migrations/0037_outgoing_seal.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let json: String = sqlx::query_scalar("SELECT message FROM scheduled WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let m = parse(&json).unwrap();
+        assert!(m.sign && !m.encrypt);
+        assert_eq!(m.technology, crate::mail::smtp::SealTech::OpenPgp);
+        assert!(!json.contains("pgpSign"));
     }
 }

@@ -192,7 +192,12 @@
       "invalid_p12": "This is not a readable PKCS#12 file",
       "bad_password": "Wrong password for this file",
       "unsupported_key": "Only RSA certificates are supported for now",
-      "interrupted": "S/MIME operation interrupted: {{detail}}"
+      "interrupted": "S/MIME operation interrupted: {{detail}}",
+      "no_own_cert": "No valid S/MIME certificate with its private key for {{address}}: import one in Settings",
+      "no_recipient_cert": "No valid S/MIME certificate for {{address}}: it is learned from a signed message they sent",
+      "password_required": "The S/MIME key is locked: its password is missing or wrong",
+      "recipient_unsupported": "A recipient's S/MIME certificate has no RSA key: it can't be used to encrypt",
+      "seal_failed": "Couldn't sign or encrypt the message with S/MIME"
     }
   },
   "load": "Couldn't load",
