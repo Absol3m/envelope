@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 use crate::addr::{self, Addr};
+use crate::category::Category;
 use crate::kinds::{AuthFail, Provider, SyncStatus};
 use crate::page::Page;
 use crate::role::FolderRole;
@@ -158,6 +159,8 @@ pub struct ThreadSummary {
     pub reminder_kind: Option<ReminderKind>,
     pub reminder_due: Option<i64>,
     pub reminder_fired: Option<i64>,
+    /// Boîte intelligente : catégorie du dernier message.
+    pub category: Category,
 }
 
 /// Filtres de la liste. `folder_id` (un dossier) et `role` (ex. `inbox`, tous comptes confondus)
@@ -177,6 +180,8 @@ pub struct ThreadQuery {
     pub reminders_only: bool,
     /// Recherche plein texte (même syntaxe que `search_emails`).
     pub query: Option<String>,
+    /// Boîte intelligente : seulement les conversations de cette catégorie.
+    pub category: Option<Category>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }
@@ -184,7 +189,7 @@ pub struct ThreadQuery {
 /// Le résumé vient des colonnes de `threads`, tenues à jour par `refresh_threads` (src-tauri/src/mail/ingest.rs).
 const SUMMARY_SELECT: &str = "SELECT t.id, t.account_id, t.subject, t.snippet, t.last_message_at, t.message_count, \
     t.unread_count, t.is_starred, t.is_pinned, t.has_attachments, t.from_name, t.from_addr, t.participants, t.folder_id, \
-    r.kind AS reminder_kind, r.due_at AS reminder_due, r.fired_at AS reminder_fired \
+    r.kind AS reminder_kind, r.due_at AS reminder_due, r.fired_at AS reminder_fired, t.category \
     FROM threads t LEFT JOIN reminders r ON r.thread_id = t.id WHERE 1 = 1";
 
 pub async fn list_threads(pool: &SqlitePool, q: &ThreadQuery) -> Result<Vec<ThreadSummary>> {
@@ -197,6 +202,9 @@ pub async fn list_threads(pool: &SqlitePool, q: &ThreadQuery) -> Result<Vec<Thre
         qb.push(" AND t.id IN (SELECT m.thread_id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = ")
             .push_bind(role)
             .push(")");
+    }
+    if let Some(c) = q.category {
+        qb.push(" AND t.category = ").push_bind(c);
     }
     if let Some(account) = &q.account_id {
         // Une recherche couvre aussi les archives locales (« Sur cet ordinateur »), quel que soit le compte choisi.

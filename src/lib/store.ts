@@ -5,7 +5,7 @@ import { applyFont, savedFont, type FontPref } from "./font";
 import { pref } from "./pref";
 import { demoBackend } from "./mock";
 import { isTauri, tauriBackend, type Account, type Backend, type FolderRow, type LockStatus, type ReminderKind, type ScheduledSend, type ThreadDetail, type ThreadQuery, type ThreadSummary } from "./api";
-import { categorize, type Category } from "./categories";
+import type { Category } from "./categories";
 import { DESTINATIONS, folderMove, isEmptiableView, isInboxView, isPurgeView, labelAdd, LOCAL_ACCOUNT, placeOf, type Destination, type MoveTexts, type View } from "./views";
 import { t as tr } from "./i18n";
 
@@ -175,7 +175,7 @@ export function actionView(s: Pick<State, "view" | "query" | "threads" | "folder
 /** Navigation remise à zéro : état initial et entrée en démo partagent ces valeurs. */
 const NAV_RESET = { accountFilter: null, view: { kind: "role", role: "inbox" } as View, category: "all" as Category, query: "", selectedId: null, checked: NO_IDS, anchorId: null as number | null, hiddenIds: new Set<number>() as ReadonlySet<number> };
 
-function buildQuery(s: Pick<State, "view" | "accountFilter" | "query">): ThreadQuery {
+function buildQuery(s: Pick<State, "view" | "accountFilter" | "query" | "category">): ThreadQuery {
   const q: ThreadQuery = { limit: PAGE };
   if (s.accountFilter) q.accountId = s.accountFilter;
   // Une recherche couvre tous les dossiers (hors corbeille et spam, sauf `dans:`), quelle que soit la vue affichée.
@@ -189,13 +189,14 @@ function buildQuery(s: Pick<State, "view" | "accountFilter" | "query">): ThreadQ
     case "reminders": q.remindersOnly = true; break;
     case "folder": q.folderId = v.folderId; break;
   }
+  // Boîte intelligente : catégorie calculée par le moteur, dans la boîte de réception seulement.
+  if (s.category !== "all" && isInboxView(v)) q.category = s.category;
   return q;
 }
 
-/** Conversations affichées : sans celles en cours d'archivage, filtrées par catégorie Smart Inbox. */
-export function visibleThreads(s: Pick<State, "threads" | "hiddenIds" | "category" | "view" | "query">): ThreadSummary[] {
-  const smart = isInboxView(s.view) && !s.query.trim() && s.category !== "all";
-  return s.threads.filter((t) => !s.hiddenIds.has(t.id) && (!smart || categorize(t) === s.category));
+/** Conversations affichées : sans celles en cours d'archivage (la catégorie est filtrée par le moteur). */
+export function visibleThreads(s: Pick<State, "threads" | "hiddenIds">): ThreadSummary[] {
+  return s.threads.filter((t) => !s.hiddenIds.has(t.id));
 }
 
 /** Conversations visées par une action : la sélection multiple, à défaut la conversation ouverte. */
@@ -437,7 +438,7 @@ export const useMail = create<State>((set, get) => {
     },
     setCategory(category) {
       set({ category });
-      selectFirst();
+      void refetchAndSelect();
     },
     setQuery(query) {
       set({ query, threadsLoading: true });

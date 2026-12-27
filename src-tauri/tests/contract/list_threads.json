@@ -1,5 +1,5 @@
 {
- "_": "Contrat de la liste des conversations : le moteur Rust (src-tauri/src/mail/list_contract.rs) et la démo (src/lib/__tests__/listContract.test.ts) doivent donner les mêmes réponses à ces requêtes. « pinned » (épinglée, en tête de toute liste) est local ; « starred » et « attachments » portent sur le dernier message de la conversation.",
+ "_": "Contrat de la liste des conversations : le moteur Rust (src-tauri/src/mail/list_contract.rs) et la démo (src/lib/__tests__/listContract.test.ts) doivent donner les mêmes réponses à ces requêtes. « pinned » (épinglée, en tête de toute liste) est local ; « starred » et « attachments » portent sur le dernier message de la conversation. « list » (en-têtes de liste de diffusion) et « auto » (Auto-Submitted) classent le message dans la boîte intelligente ; l'expéditeur aussi (no-reply…) ; la conversation prend la catégorie de son dernier message.",
  "accounts": [
   "pro",
   "perso",
@@ -107,7 +107,8 @@
      "subject": "Réunion équipe",
      "date": "2026-03-04T10:00:00Z",
      "read": true,
-     "text": "agenda de lundi"
+     "text": "agenda de lundi",
+     "list": true
     }
    ]
   },
@@ -297,7 +298,7 @@
     {
      "from": [
       "Jo",
-      "jo@x.fr"
+      "no-reply@x.fr"
      ],
      "subject": "Notes de réunion",
      "date": "2026-03-04T10:00:00Z",
@@ -345,7 +346,8 @@
      "subject": "Plan chantier",
      "date": "2026-03-09T09:00:00Z",
      "read": true,
-     "text": "devis du plombier"
+     "text": "devis du plombier",
+     "list": true
     },
     {
      "from": [
@@ -418,7 +420,8 @@
      "subject": "Fuseau horaire",
      "date": "2026-03-05T12:00:00+02:00",
      "read": true,
-     "text": "décalage"
+     "text": "décalage",
+     "auto": true
     }
    ]
   },
@@ -991,6 +994,41 @@
     12,
     8
    ]
+  },
+  {
+   "name": "boîte intelligente : prioritaire (réponse à une liste comprise)",
+   "query": {
+    "role": "inbox",
+    "accountId": "pro",
+    "category": "priority"
+   },
+   "ids": [
+    13,
+    1,
+    17
+   ]
+  },
+  {
+   "name": "boîte intelligente : lettres d'information",
+   "query": {
+    "role": "inbox",
+    "category": "newsletters"
+   },
+   "ids": [
+    2
+   ]
+  },
+  {
+   "name": "boîte intelligente : notifications (expéditeur, Auto-Submitted)",
+   "query": {
+    "role": "inbox",
+    "accountId": "pro",
+    "category": "notifications"
+   },
+   "ids": [
+    16,
+    11
+   ]
   }
  ],
  "summaries": {
@@ -1009,7 +1047,8 @@
    "folderId": 1,
    "reminderKind": null,
    "reminderDue": null,
-   "reminderFired": null
+   "reminderFired": null,
+   "category": "priority"
   },
   "2": {
    "id": 2,
@@ -1026,7 +1065,8 @@
    "folderId": 1,
    "reminderKind": null,
    "reminderDue": null,
-   "reminderFired": null
+   "reminderFired": null,
+   "category": "newsletters"
   },
   "3": {
    "id": 3,
@@ -1175,13 +1215,14 @@
    "isStarred": false,
    "hasAttachments": false,
    "fromName": "Jo",
-   "fromAddr": "jo@x.fr",
+   "fromAddr": "no-reply@x.fr",
    "participants": "Jo",
    "folderId": 1,
    "reminderKind": null,
    "reminderDue": null,
    "reminderFired": null,
-   "isPinned": false
+   "isPinned": false,
+   "category": "notifications"
   },
   "12": {
    "id": 12,
@@ -1215,7 +1256,8 @@
    "folderId": 3,
    "reminderKind": null,
    "reminderDue": null,
-   "reminderFired": null
+   "reminderFired": null,
+   "category": "priority"
   },
   "14": {
    "id": 14,
@@ -1266,7 +1308,8 @@
    "folderId": 1,
    "reminderKind": null,
    "reminderDue": null,
-   "reminderFired": null
+   "reminderFired": null,
+   "category": "notifications"
   },
   "17": {
    "id": 17,

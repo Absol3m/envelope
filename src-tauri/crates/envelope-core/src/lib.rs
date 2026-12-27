@@ -3,6 +3,7 @@
 
 pub mod addr;
 pub mod attachment;
+pub mod category;
 pub mod contacts;
 pub mod db;
 pub mod kinds;

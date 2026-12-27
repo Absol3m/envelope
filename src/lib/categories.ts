@@ -1,9 +1,8 @@
 import { t } from "./i18n";
-import type { ThreadSummary } from "./api";
+import type { Category as MailCategory } from "./bindings/Category";
 
-/** Smart Inbox (maquette) : classement heuristique côté client, sans IA ni serveur.
- *  Remplaçable plus tard par un vrai classifieur sans toucher à l'interface. */
-export type Category = "all" | "priority" | "newsletters" | "notifications";
+/** Onglets de la boîte intelligente : « tout », ou une catégorie calculée par le moteur (`envelope_core::category`). */
+export type Category = "all" | MailCategory;
 
 /** Libellés lus à l'affichage (langue active). */
 export const CATEGORY_LABELS: Record<Category, string> = {
@@ -13,12 +12,13 @@ export const CATEGORY_LABELS: Record<Category, string> = {
   get notifications() { return t("list:categories.notifications"); },
 };
 
-const NOTIFICATION = /(no-?reply|do-?not-?reply|notification|alert|notify|billing|receipt|invoice|security|github|gitlab|jira|slack|stripe|calendar|mailer-daemon)/i;
-const NEWSLETTER = /(newsletter|digest|weekly|hebdo|substack|medium\.com|marketing|promo|offres?|deals?|updates?@|hello@|news@|info@|%\s?off|-\s?\d+\s?%|webinar)/i;
+/** Port de `envelope_core::category::MACHINE_SENDERS` (démo et contrat de la liste). */
+export const MACHINE_SENDERS = ["noreply", "no-reply", "no_reply", "donotreply", "do-not-reply", "do_not_reply", "ne-pas-repondre", "nepasrepondre", "ne_pas_repondre", "notification", "notify", "alert", "mailer-daemon", "postmaster", "bounce"];
 
-export function categorize(t: Pick<ThreadSummary, "fromAddr" | "fromName" | "subject">): Exclude<Category, "all"> {
-  const sender = `${t.fromAddr ?? ""} ${t.fromName ?? ""}`;
-  if (NOTIFICATION.test(sender)) return "notifications";
-  if (NEWSLETTER.test(sender) || NEWSLETTER.test(t.subject)) return "newsletters";
-  return "priority";
+/** Port de `envelope_core::category::classify` : `list` = en-têtes de liste de diffusion, `auto` = Auto-Submitted. */
+export function classify(s: { fromAddr: string; list: boolean; auto: boolean }): MailCategory {
+  const at = s.fromAddr.lastIndexOf("@");
+  const local = (at >= 0 ? s.fromAddr.slice(0, at) : s.fromAddr).toLowerCase();
+  if (s.auto || MACHINE_SENDERS.some((m) => local.includes(m))) return "notifications";
+  return s.list ? "newsletters" : "priority";
 }

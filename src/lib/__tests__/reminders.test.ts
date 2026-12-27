@@ -7,7 +7,7 @@ import { useMail } from "../store";
 
 let setReminder: ReturnType<typeof vi.fn>;
 let clearReminder: ReturnType<typeof vi.fn>;
-const thread = (id: number, over: Partial<ThreadSummary> = {}): ThreadSummary => ({ id, accountId: "a", subject: `T${id}`, snippet: "", lastMessageAt: "2026-01-01T00:00:00Z", messageCount: 1, unreadCount: 0, isStarred: false, isPinned: false, hasAttachments: false, fromName: null, fromAddr: null, participants: null, folderId: 1, reminderKind: null, reminderDue: null, reminderFired: null, ...over });
+const thread = (id: number, over: Partial<ThreadSummary> = {}): ThreadSummary => ({ id, accountId: "a", subject: `T${id}`, snippet: "", lastMessageAt: "2026-01-01T00:00:00Z", messageCount: 1, unreadCount: 0, isStarred: false, isPinned: false, hasAttachments: false, fromName: null, fromAddr: null, participants: null, folderId: 1, reminderKind: null, reminderDue: null, reminderFired: null, category: "priority", ...over });
 
 beforeEach(() => {
   setReminder = vi.fn(() => Promise.resolve());

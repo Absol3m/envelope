@@ -8,6 +8,7 @@ use std::path::Path;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use envelope_core::addr::{self, Addr};
+use envelope_core::category::{self, Category, Signals};
 use envelope_core::kinds::AuthFail;
 use mail_parser::{AddressList, MessageParser, TextList};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
@@ -51,6 +52,8 @@ pub struct ParsedMessage {
     pub body_html: Option<String>,
     pub attachments: Vec<ParsedAttachment>,
     pub unsubscribe: Option<Unsubscribe>,
+    /// Boîte intelligente : d'après les en-têtes de liste et d'envoi automatique, et l'expéditeur.
+    pub category: Category,
     /// `X-Envelope-Draft-Id` : ce message est un brouillon d'Envelope (voir `mail::drafts`).
     pub draft_id: Option<String>,
     /// Mécanisme (« dmarc », « spf », « dkim ») dont la vérification a échoué d'après `Authentication-Results`.
@@ -201,13 +204,26 @@ pub fn parse_with(
         })
         .collect();
 
+    let unsubscribe = raw_header(&msg, "List-Unsubscribe")
+        .and_then(|l| unsubscribe::parse(&l, raw_header(&msg, "List-Unsubscribe-Post").as_deref()));
+    let from_addr = from.and_then(|f| f.address()).unwrap_or("").to_string();
+    let category = category::classify(Signals {
+        from_addr: &from_addr,
+        list: unsubscribe.is_some()
+            || msg.headers().get("List-Id").is_some()
+            || raw_header(&msg, "Precedence")
+                .is_some_and(|p| p.eq_ignore_ascii_case("bulk") || p.eq_ignore_ascii_case("list")),
+        auto_submitted: raw_header(&msg, "Auto-Submitted")
+            .is_some_and(|v| !v.eq_ignore_ascii_case("no") && !v.is_empty()),
+    });
+
     Some(ParsedMessage {
         message_id: msg.message_id().map(str::to_string),
         in_reply_to: header_ids(msg.in_reply_to()).into_iter().next(),
         references: header_ids(msg.references()),
         subject: msg.subject().unwrap_or("").to_string(),
         from_name: from.and_then(|f| f.name()).map(str::to_string),
-        from_addr: from.and_then(|f| f.address()).unwrap_or("").to_string(),
+        from_addr,
         to: addrs(msg.to()),
         cc: addrs(msg.cc()),
         bcc: addrs(msg.bcc()),
@@ -216,9 +232,8 @@ pub fn parse_with(
         body_text,
         body_html,
         attachments,
-        unsubscribe: raw_header(&msg, "List-Unsubscribe").and_then(|l| {
-            unsubscribe::parse(&l, raw_header(&msg, "List-Unsubscribe-Post").as_deref())
-        }),
+        unsubscribe,
+        category,
         auth_fail,
         draft_id: raw_header(&msg, super::smtp::DRAFT_ID_HEADER)
             .filter(|v| !v.is_empty() && v.len() <= super::smtp::MAX_DRAFT_ID),
@@ -402,8 +417,8 @@ pub async fn store_with(
     let res = sqlx::query(
         "INSERT INTO messages (account_id, folder_id, thread_id, uid, message_id, in_reply_to, references_ids, \
          subject, from_name, from_addr, to_addrs, cc_addrs, bcc_addrs, date, snippet, \
-         is_read, is_starred, has_attachments, size, unsub_url, unsub_mailto, unsub_one_click, raw_hash, draft_id, auth_fail, oversize) \
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) \
+         is_read, is_starred, has_attachments, size, unsub_url, unsub_mailto, unsub_one_click, raw_hash, draft_id, auth_fail, oversize, category) \
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) \
          ON CONFLICT(folder_id, uid) DO NOTHING",
     )
     .bind(account_id)
@@ -432,6 +447,7 @@ pub async fn store_with(
     .bind(&m.draft_id)
     .bind(m.auth_fail)
     .bind(opts.oversize)
+    .bind(m.category)
     .execute(&mut *tx)
     .await?;
     if res.rows_affected() == 0 {
@@ -676,7 +692,8 @@ pub async fn refresh_threads(pool: &SqlitePool, ids: &HashSet<i64>) -> Result<()
                from_addr       = (SELECT from_addr FROM messages WHERE thread_id = ?1 ORDER BY date DESC, id DESC LIMIT 1), \
                participants    = (SELECT group_concat(n, ', ') FROM (SELECT DISTINCT COALESCE(NULLIF(from_name, ''), from_addr) AS n \
                                    FROM messages WHERE thread_id = ?1 ORDER BY date LIMIT 4)), \
-               folder_id       = (SELECT folder_id FROM messages WHERE thread_id = ?1 ORDER BY date DESC, id DESC LIMIT 1) \
+               folder_id       = (SELECT folder_id FROM messages WHERE thread_id = ?1 ORDER BY date DESC, id DESC LIMIT 1), \
+               category        = COALESCE((SELECT category FROM messages WHERE thread_id = ?1 ORDER BY date DESC, id DESC LIMIT 1), 'priority') \
              WHERE id = ?1",
         )
         .bind(id)
@@ -1458,6 +1475,78 @@ MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\nCon
             .await
             .is_err());
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn categorie_lue_dans_les_en_tetes() {
+        let cat = |headers: &str, from: &str| {
+            let raw = format!("From: {from}\r\nSubject: s\r\n{headers}\r\nok\r\n");
+            parse(raw.as_bytes(), None).unwrap().category
+        };
+        assert_eq!(cat("", "alice@x.fr"), Category::Priority);
+        assert_eq!(
+            cat("List-Id: <news.x.fr>\r\n", "news@x.fr"),
+            Category::Newsletters
+        );
+        assert_eq!(
+            cat("Precedence: Bulk\r\n", "promo@x.fr"),
+            Category::Newsletters
+        );
+        assert_eq!(
+            cat("Auto-Submitted: auto-generated\r\n", "alice@x.fr"),
+            Category::Notifications
+        );
+        assert_eq!(
+            cat("Auto-Submitted: no\r\n", "alice@x.fr"),
+            Category::Priority
+        );
+        assert_eq!(
+            cat("List-Id: <gh>\r\n", "notifications@github.com"),
+            Category::Notifications
+        );
+    }
+
+    /// Le remplissage de la migration 0039 reprend les fragments d'expéditeur machine du classement.
+    #[test]
+    fn remplissage_des_categories_meme_liste() {
+        let sql = include_str!("../../migrations/0039_categories.sql");
+        for m in category::MACHINE_SENDERS {
+            assert!(sql.contains(&format!("'{m}'")), "{m}");
+        }
+    }
+
+    #[tokio::test]
+    async fn remplissage_des_categories_en_sql() {
+        let (pool, f) = setup().await;
+        let loc = MessageLoc {
+            account_id: "a",
+            folder_id: f,
+            uid: 1,
+            size: None,
+        };
+        let m = parse(MSG1.as_bytes(), None).unwrap();
+        store(&pool, Path::new("/nonexistent"), loc, Flags::default(), m)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE messages SET from_addr = 'No-Reply@x.fr', category = 'priority'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let sql = include_str!("../../migrations/0039_categories.sql");
+        let backfill = sql
+            .split("-- BACKFILL-BEGIN")
+            .nth(1)
+            .and_then(|s| s.split("-- BACKFILL-END").next())
+            .unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(backfill.to_string()))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let c: String = sqlx::query_scalar("SELECT category FROM threads")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(c, "notifications");
     }
 
     #[test]

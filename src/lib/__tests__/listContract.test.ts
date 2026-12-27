@@ -1,13 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { DetailMessage, ThreadQuery } from "../api";
-import { demoBackend, listThreads, setDemoThreads, type MockThread } from "../mock";
+import type { ThreadQuery } from "../api";
+import { demoBackend, listThreads, setDemoThreads, type MockMessage, type MockThread } from "../mock";
 
 /** Contrat de la liste : même scénario que le moteur Rust (src-tauri/src/mail/list_contract.rs), mêmes réponses attendues. */
 interface Scenario {
   folders: { id: number; account: string; role: MockThread["role"] }[];
-  threads: { id: number; account: string; folder: number; starred: boolean; pinned?: boolean; attachments: boolean; reminder?: MockThread["reminder"]; messages: { from: [string, string]; subject: string; date: string; read: boolean; text: string; folder?: number; to?: [string | null, string][]; cc?: [string | null, string][] }[] }[];
+  threads: { id: number; account: string; folder: number; starred: boolean; pinned?: boolean; attachments: boolean; reminder?: MockThread["reminder"]; messages: { from: [string, string]; subject: string; date: string; read: boolean; text: string; folder?: number; to?: [string | null, string][]; cc?: [string | null, string][]; list?: boolean; auto?: boolean }[] }[];
   queries: { name: string; query: ThreadQuery; ids: number[] }[];
   summaries: Record<string, Record<string, unknown>>;
 }
@@ -17,10 +17,10 @@ let nextId = 1;
 const demoThreads = (): MockThread[] =>
   scenario.threads.map((t) => {
     const folderId = t.folder;
-    const messages: DetailMessage[] = t.messages.map((m) => ({
+    const messages: MockMessage[] = t.messages.map((m) => ({
       id: nextId++, messageId: null, references: [], folderId: m.folder ?? folderId, subject: m.subject,
       fromName: m.from[0], fromAddr: m.from[1], to: (m.to ?? []).map(([name, address]) => ({ name, address })), cc: (m.cc ?? []).map(([name, address]) => ({ name, address })), date: m.date, bodyText: m.text, bodyHtml: null,
-      isRead: m.read, isStarred: false, unsubscribe: null, authFail: null, oversize: false, size: null,
+      isRead: m.read, isStarred: false, unsubscribe: null, authFail: null, oversize: false, size: null, list: m.list, auto: m.auto,
     }));
     return {
       id: t.id, accountId: t.account, role: scenario.folders.find((f) => f.id === folderId)!.role, starred: t.starred, pinned: t.pinned, messages,

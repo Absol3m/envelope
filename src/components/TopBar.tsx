@@ -15,11 +15,11 @@ import { t } from "@/lib/i18n";
 /** Barre d'outils de la fenêtre : actions sur la conversation ouverte à gauche, recherche en haut à droite.
  *  Sous macOS elle double la barre de titre (zone de glisser) ; ailleurs elle se place sous la barre de titre native. */
 export function TopBar() {
-  const { backend, accountFilter, query, setQuery, selectedId, checked, threads, folders, hiddenIds, category, view, moveTo, deleteForever, toggleStar, togglePin, toggleRead, move, remind, clearReminder } = useMail(
-    useShallow((s) => ({ backend: s.backend, accountFilter: s.accountFilter, query: s.query, setQuery: s.setQuery, selectedId: s.selectedId, checked: s.checked, threads: s.threads, folders: s.folders, hiddenIds: s.hiddenIds, category: s.category, view: s.view, moveTo: s.moveTo, deleteForever: s.deleteForever, toggleStar: s.toggleStar, togglePin: s.togglePin, toggleRead: s.toggleRead, move: s.move, remind: s.remind, clearReminder: s.clearReminder })),
+  const { backend, accountFilter, query, setQuery, selectedId, checked, threads, folders, hiddenIds, view, moveTo, deleteForever, toggleStar, togglePin, toggleRead, move, remind, clearReminder } = useMail(
+    useShallow((s) => ({ backend: s.backend, accountFilter: s.accountFilter, query: s.query, setQuery: s.setQuery, selectedId: s.selectedId, checked: s.checked, threads: s.threads, folders: s.folders, hiddenIds: s.hiddenIds, view: s.view, moveTo: s.moveTo, deleteForever: s.deleteForever, toggleStar: s.toggleStar, togglePin: s.togglePin, toggleRead: s.toggleRead, move: s.move, remind: s.remind, clearReminder: s.clearReminder })),
   );
   const summary = checked.size > 1 ? undefined : threads.find((t) => t.id === selectedId);
-  const list = useMemo(() => visibleThreads({ threads, hiddenIds, category, view, query }), [threads, hiddenIds, category, view, query]);
+  const list = useMemo(() => visibleThreads({ threads, hiddenIds }), [threads, hiddenIds]);
   const index = list.findIndex((t) => t.id === selectedId);
   const unread = (summary?.unreadCount ?? 0) > 0;
   const place = summary ? actionView({ view, query, threads, folders }, [summary.id]) : view;

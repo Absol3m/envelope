@@ -312,6 +312,7 @@ pub async fn seed_local(db_path: &Path, count: usize) -> Result<()> {
             body_html: html,
             attachments: vec![],
             unsubscribe: None,
+            category: envelope_core::category::Category::Priority,
             draft_id: None,
             auth_fail: None,
         };

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { i18next } from "../i18n";
-import { categorize } from "../categories";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { classify, MACHINE_SENDERS } from "../categories";
 import { displayName, fileSize, groupLabel, hue, initials, listDate, relativeTime } from "../format";
 
 const NOW = new Date("2026-11-09T15:00:00");
@@ -47,14 +49,21 @@ describe("noms et avatars", () => {
   });
 });
 
-describe("Smart Inbox (heuristique)", () => {
-  const c = (fromAddr: string, subject = "x", fromName: string | null = null) => categorize({ fromAddr, fromName, subject });
-  it("classe notifications, newsletters et personnes", () => {
-    expect(c("notifications@github.com")).toBe("notifications");
-    expect(c("no-reply@figma.com")).toBe("notifications");
-    expect(c("newsletter@lalettretech.fr")).toBe("newsletters");
-    expect(c("x@y.fr", "Webinar : -30 % cette semaine")).toBe("newsletters");
-    expect(c("camille.laurent@atelier-nord.fr", "Revue de la roadmap")).toBe("priority");
+describe("boîte intelligente (port de envelope_core::category)", () => {
+  const c = (fromAddr: string, list = false, auto = false) => classify({ fromAddr, list, auto });
+  it("classe notifications, lettres d'information et personnes", () => {
+    expect(c("notifications@github.com", true)).toBe("notifications");
+    expect(c("No-Reply@figma.com")).toBe("notifications");
+    expect(c("ne-pas-repondre@banque.fr")).toBe("notifications");
+    expect(c("alice@x.fr", false, true)).toBe("notifications");
+    expect(c("newsletter@lalettretech.fr", true)).toBe("newsletters");
+    expect(c("alice@noreply.x.fr")).toBe("priority"); // seule la partie locale compte
+    expect(c("camille.laurent@atelier-nord.fr")).toBe("priority");
+  });
+  it("même liste d'expéditeurs machine que le moteur", () => {
+    const rust = readFileSync(join(__dirname, "../../../src-tauri/crates/envelope-core/src/category.rs"), "utf8");
+    const list = rust.slice(rust.indexOf("MACHINE_SENDERS"), rust.indexOf("];", rust.indexOf("MACHINE_SENDERS")));
+    expect([...list.matchAll(/"([^"]+)"/g)].map((m) => m[1])).toEqual(MACHINE_SENDERS);
   });
 });
 

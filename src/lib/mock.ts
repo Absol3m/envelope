@@ -1,6 +1,7 @@
 import { i18next, t } from "./i18n";
 import { isEmail, sameAddr } from "./utils";
 import { compileSpec, parseSearch, type SearchableMessage } from "./searchSpec";
+import { classify } from "./categories";
 import type { FolderRole } from "./bindings/FolderRole";
 import type { Account, Backend, ReminderKind, Rule, Detected, DiskEncryption, LockStatus, OutgoingMessage, Template, DetailAttachment, DetailMessage, FolderRow, McpInfo, PgpAcceptanceInfo, PgpKeyInfo, PgpSigningInfo, SmimeCertInfo, ThreadDetail, ThreadQuery, ThreadSummary } from "./api";
 
@@ -56,6 +57,9 @@ const ROLES = ["inbox", "drafts", "sent", "archive", "junk", "trash"] as const;
 const roleName = (role: string) => t(`nav:views.${role}`);
 const folderId = (acct: string, role: string) => (acct === "pro" ? 1 : 101) + ROLES.indexOf(role as (typeof ROLES)[number]);
 
+/** Message de la démo : `list` (en-têtes de liste) et `auto` (Auto-Submitted) le classent dans la boîte intelligente. */
+export type MockMessage = DetailMessage & { list?: boolean; auto?: boolean };
+
 export interface MockThread {
   id: number;
   accountId: string;
@@ -63,7 +67,7 @@ export interface MockThread {
   starred: boolean;
   /** Épinglée (en tête des listes). */
   pinned?: boolean;
-  messages: DetailMessage[];
+  messages: MockMessage[];
   attachments: DetailAttachment[];
   reminder?: { kind: ReminderKind; due: number; fired?: number };
 }
@@ -84,7 +88,7 @@ const me = (acct: string) => ({ name: "Alex Morel", address: ACCOUNTS.find((a) =
 /** Textes du jeu de données : espace `demo`, sous `mail.` (les corps HTML y gardent leurs balises de mise en forme). */
 const d = (key: string, opts: Record<string, string> = {}) => t(`demo:mail.${key}`, opts);
 
-function msg(p: { from: [string | null, string]; to?: [string | null, string][]; cc?: [string | null, string][]; at: number; text?: string; html?: string; read?: boolean; subject: string; folder?: number; unsubscribe?: DetailMessage["unsubscribe"]; authFail?: DetailMessage["authFail"]; oversize?: number }): DetailMessage {
+function msg(p: { from: [string | null, string]; to?: [string | null, string][]; cc?: [string | null, string][]; at: number; text?: string; html?: string; read?: boolean; subject: string; folder?: number; unsubscribe?: DetailMessage["unsubscribe"]; authFail?: DetailMessage["authFail"]; oversize?: number; list?: boolean; auto?: boolean }): MockMessage {
   return {
     id: nextMsg++,
     messageId: `demo-${nextMsg}@envelope.local`,
@@ -104,6 +108,8 @@ function msg(p: { from: [string | null, string]; to?: [string | null, string][];
     authFail: p.authFail ?? null,
     oversize: p.oversize !== undefined,
     size: p.oversize ?? null,
+    list: p.list,
+    auto: p.auto,
   };
 }
 const att = (messageId: number, filename: string, mimeType: string, size: number): DetailAttachment => ({
@@ -117,7 +123,7 @@ const me1 = () => me("pro");
 /** Image de remplacement des pièces jointes image de la démonstration. */
 const DEMO_PHOTO = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="720" height="420"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7aa7ff"/><stop offset="1" stop-color="#f0a56c"/></linearGradient></defs><rect width="720" height="420" fill="url(#g)"/><circle cx="520" cy="130" r="48" fill="#fff" opacity=".8"/><path d="M0 420V300l160-110 140 90 120-80 200 130v90z" fill="#2f4b3a" opacity=".85"/></svg>')}`;
 const T: MockThread[] = [];
-const add = (accountId: string, role: MockThread["role"], messages: DetailMessage[], attachments: DetailAttachment[] = [], starred = false) => {
+const add = (accountId: string, role: MockThread["role"], messages: MockMessage[], attachments: DetailAttachment[] = [], starred = false) => {
   const id = T.length + 1;
   messages.forEach((m) => (m.folderId = folderId(accountId, role)));
   T.push({ id, accountId, role, starred, messages, attachments });
@@ -156,7 +162,7 @@ function seed() {
   add("pro", "inbox", [msg({ subject: d("calendar.subject"), from: ["Google Agenda", "calendar-notification@google.com"], to: [proMe], at: 180, read: false, text: d("calendar.body") })]);
   // 6 — Stripe (pro, HTML, lu)
   add("pro", "inbox", [msg({
-    subject: d("stripe.subject"), from: ["Stripe", "receipts@stripe.com"], to: [proMe], at: 1620,
+    subject: d("stripe.subject"), from: ["Stripe", "receipts@stripe.com"], to: [proMe], at: 1620, auto: true,
     html: `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;color:#32325d"><h2 style="margin:0 0 4px">${d("stripe.heading")}</h2><p style="color:#8898aa;margin:0 0 20px">${d("stripe.paid")}</p><table style="width:100%;border-collapse:collapse;font-size:14px"><tr><td style="padding:10px 0;border-bottom:1px solid #e6ebf1">${d("stripe.plan")}</td><td style="text-align:right;border-bottom:1px solid #e6ebf1">${d("stripe.amount")}</td></tr><tr><td style="padding:10px 0;border-bottom:1px solid #e6ebf1;color:#8898aa">${d("stripe.vat")}</td><td style="text-align:right;border-bottom:1px solid #e6ebf1;color:#8898aa">${d("stripe.included")}</td></tr><tr><td style="padding:12px 0;font-weight:700">${d("stripe.total")}</td><td style="text-align:right;font-weight:700">${d("stripe.amount")}</td></tr></table><p style="color:#8898aa;font-size:12px;margin-top:24px">${d("stripe.card")}</p></div>`,
   })]);
   // 7 — Newsletter du matin (pro, HTML avec image distante → bannière « images bloquées »)
@@ -173,7 +179,7 @@ function seed() {
   add("pro", "inbox", [msg({ subject: d("bigfile.subject"), from: ["Studio Lumière", "rushes@studio-lumiere.fr"], to: [proMe], at: 300, read: false, oversize: 180 * 1024 * 1024 })]);
   // 8 — Hebdo Rust (pro, newsletter, HTML sans image distante)
   add("pro", "inbox", [msg({
-    subject: d("rust.subject"), from: ["Hebdo Rust France", "hello@rust-france.org"], to: [proMe], at: 600, text: d("rust.body"),
+    subject: d("rust.subject"), from: ["Hebdo Rust France", "hello@rust-france.org"], to: [proMe], at: 600, list: true, text: d("rust.body"),
   })]);
   // 9 — RH (pro, lu)
   add("pro", "inbox", [msg({ subject: d("review.subject"), from: ["Julie Moreau", "julie.moreau@atelier-nord.fr"], to: [proMe], at: 2900, text: d("review.body") })]);
@@ -191,7 +197,7 @@ function seed() {
   }
   // 13 — Voyage (perso, suivi)
   {
-    const m = msg({ subject: d("lisbon.subject"), from: ["Airbnb", "automated@airbnb.com"], to: [persoMe], at: 4800, text: d("lisbon.body") });
+    const m = msg({ subject: d("lisbon.subject"), from: ["Airbnb", "automated@airbnb.com"], to: [persoMe], at: 4800, auto: true, text: d("lisbon.body") });
     add("perso", "inbox", [m], [att(m.id, "Confirmation-Lisbonne.pdf", "application/pdf", 156_000)], true);
   }
   // 14 — Banque (perso, notif)
@@ -212,6 +218,11 @@ i18next.on("languageChanged", seed);
 const delay = <V>(v: V, ms = 140) => new Promise<V>((r) => setTimeout(() => r(v), ms + Math.random() * 120));
 
 const lastMessage = (t: MockThread) => t.messages[t.messages.length - 1];
+/** Boîte intelligente : catégorie du dernier message, comme le moteur. */
+const categoryOf = (t: MockThread) => {
+  const last = lastMessage(t);
+  return classify({ fromAddr: last.fromAddr, list: last.unsubscribe !== null || !!last.list, auto: !!last.auto });
+};
 function summarize(t: MockThread): ThreadSummary {
   const last = lastMessage(t);
   const names: string[] = [];
@@ -237,6 +248,7 @@ function summarize(t: MockThread): ThreadSummary {
     reminderKind: t.reminder?.kind ?? null,
     reminderDue: t.reminder?.due ?? null,
     reminderFired: t.reminder?.fired ?? null,
+    category: categoryOf(t),
   };
 }
 const htmlToText = (html: string) => html.replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<[^>]+>/g, " ");
@@ -290,6 +302,7 @@ export function listThreads(q: ThreadQuery): ThreadSummary[] {
     if (q.starredOnly && !t.starred) return false;
     if (q.unreadOnly && !t.messages.some((m) => !m.isRead)) return false;
     if (q.withAttachments && t.attachments.length === 0) return false;
+    if (q.category && categoryOf(t) !== q.category) return false;
     const pending = t.reminder && t.reminder.fired === undefined;
     if (q.remindersOnly && !pending) return false;
     if (!q.remindersOnly && !spec && pending && t.reminder?.kind === "snooze") return false;

@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use envelope_core::addr::{self, Addr};
+use envelope_core::category::{self, Signals};
 use envelope_core::thread::{list_threads, ThreadQuery, ThreadSummary};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -63,6 +64,12 @@ struct Message {
     to: Vec<(Option<String>, String)>,
     #[serde(default)]
     cc: Vec<(Option<String>, String)>,
+    /// En-têtes de liste de diffusion (List-Id, List-Unsubscribe…) présents.
+    #[serde(default)]
+    list: bool,
+    /// `Auto-Submitted` présent (message automatique).
+    #[serde(default)]
+    auto: bool,
 }
 
 fn addrs(list: &[(Option<String>, String)]) -> String {
@@ -124,7 +131,7 @@ async fn seed(pool: &SqlitePool, s: &Scenario) {
             let last = i == t.messages.len() - 1;
             let id = sqlx::query(
                 "INSERT INTO messages (account_id,folder_id,thread_id,uid,message_id,subject,from_name,from_addr,date,\
-                 is_read,is_starred,has_attachments,to_addrs,cc_addrs) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                 is_read,is_starred,has_attachments,to_addrs,cc_addrs,category) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             )
             .bind(&t.account)
             .bind(m.folder.unwrap_or(t.folder))
@@ -140,6 +147,13 @@ async fn seed(pool: &SqlitePool, s: &Scenario) {
             .bind(last && t.attachments)
             .bind(addrs(&m.to))
             .bind(addrs(&m.cc))
+            .bind(
+                category::classify(Signals {
+                    from_addr: &m.from.1,
+                    list: m.list,
+                    auto_submitted: m.auto,
+                }),
+            )
             .execute(pool)
             .await
             .unwrap()

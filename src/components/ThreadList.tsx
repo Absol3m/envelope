@@ -6,7 +6,7 @@ import { defaultRangeExtractor, measureElement, useVirtualizer, type Range } fro
 import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { ThreadSummary } from "@/lib/api";
-import { categorize, CATEGORY_LABELS, type Category } from "@/lib/categories";
+import { CATEGORY_LABELS, type Category } from "@/lib/categories";
 import { displayName, groupLabel, listDate } from "@/lib/format";
 import { dragIds, useMail, visibleThreads } from "@/lib/store";
 import { DESTINATIONS, destinationsFor, isEmptiableView, isInboxView, isPurgeView, placeOf, viewTitle, type Destination, type View } from "@/lib/views";
@@ -177,18 +177,11 @@ export function ThreadList() {
   const searching = query.trim() !== "";
   const purge = isPurgeView(view);
   const destinations = useMemo(() => destinationsFor(view), [view]);
-  const list = useMemo(() => visibleThreads({ threads, hiddenIds, category, view, query }), [threads, hiddenIds, category, view, query]);
+  const list = useMemo(() => visibleThreads({ threads, hiddenIds }), [threads, hiddenIds]);
   const isInbox = isInboxView(view) && !query.trim();
 
-  const counts = useMemo(() => {
-    const c: Record<Category, number> = { all: 0, priority: 0, newsletters: 0, notifications: 0 };
-    for (const t of threads) {
-      if (hiddenIds.has(t.id) || t.unreadCount === 0) continue;
-      c.all++;
-      c[categorize(t)]++;
-    }
-    return c;
-  }, [threads, hiddenIds]);
+  // Non lus de l'onglet actif (la liste chargée ne contient que sa catégorie, filtrée par le moteur).
+  const unread = useMemo(() => list.filter((t) => t.unreadCount > 0).length, [list]);
 
   // Groupes par date (en-têtes collants).
   const rows = useMemo(() => {
@@ -290,9 +283,7 @@ export function ThreadList() {
                 className={cn("press flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium", category === c ? "bg-active text-fg" : "text-muted hover:bg-hover hover:text-fg")}
               >
                 {CATEGORY_LABELS[c]}
-                {counts[c] > 0 && (c === "all" || category === c) && (
-                  <span className={cn("tnum rounded-full px-1.5 text-[10.5px] font-semibold", category === c ? "bg-accent text-accent-fg" : "bg-hover text-muted")}>{counts[c]}</span>
-                )}
+                {unread > 0 && category === c && <span className="tnum rounded-full bg-accent px-1.5 text-[10.5px] font-semibold text-accent-fg">{unread}</span>}
               </button>
             ))}
           </div>

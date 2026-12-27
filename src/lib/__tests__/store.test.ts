@@ -242,12 +242,16 @@ describe("store (boîte de démonstration)", () => {
     expect(s.view).toEqual({ kind: "role", role: "inbox" }); // la vue ne change pas, la recherche ne la respecte pas
   });
 
-  it("Smart Inbox : l'onglet filtre la liste", async () => {
+  it("boîte intelligente : l'onglet recharge la liste filtrée par le moteur", async () => {
     await boot();
     useMail.getState().setCategory("newsletters");
+    await tick(1500);
     const list = visibleThreads(useMail.getState());
     expect(list.length).toBeGreaterThan(0);
-    expect(list.every((t) => /lalettretech|rust-france/.test(t.fromAddr ?? ""))).toBe(true);
+    expect(list.every((t) => t.category === "newsletters")).toBe(true);
+    useMail.getState().setCategory("all");
+    await tick(1500);
+    expect(visibleThreads(useMail.getState()).some((t) => t.category !== "newsletters")).toBe(true);
   });
 });
 
