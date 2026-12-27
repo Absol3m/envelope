@@ -10,6 +10,7 @@ import { useMail } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { btnPrimary, IconButton, Kbd } from "./ui/primitives";
 import { SealNotice } from "./ComposerSeal";
+import { ShareButton, ShareUploads, useShareUploads } from "./ComposerShare";
 import { RecipientField } from "./RecipientField";
 import { RichEditor } from "./RichEditor";
 import { shortcut } from "@/lib/platform";
@@ -31,6 +32,8 @@ export function Composer() {
   const [rev, setRev] = useState(0);
   /** Sélecteur de date libre (« Choisir une date… ») ouvert au-dessus du pied de page. */
   const [picking, setPicking] = useState<string | null>(null);
+  /** Lien d'un dépôt ajouté au corps : l'éditeur relit le contenu, comme après un modèle. */
+  const share = useShareUploads(draft?.id, () => setRev((r) => r + 1));
 
   useEffect(() => setShowCc(false), [draft?.id]);
 
@@ -153,6 +156,7 @@ export function Composer() {
           <IconButton label={tr("common:cancel")} onClick={() => setPicking(null)}><X size={14} /></IconButton>
         </form>
       )}
+      <ShareUploads uploads={share.uploads} />
       <SealNotice draft={draft} update={update} />
       <footer className="flex h-14 shrink-0 items-center gap-2 border-t border-border px-3">
         <button type="button" className={`${btnPrimary} h-9 gap-2 px-4`} onClick={() => send()}>
@@ -180,6 +184,7 @@ export function Composer() {
           onChange={(e) => { void attach(Array.from(e.target.files ?? [])); e.target.value = ""; }}
         />
         <IconButton label={tr("composer:attach")} onClick={() => fileInput.current?.click()}><Paperclip size={16} /></IconButton>
+        <ShareButton onPick={(s) => void share.start(s)} />
         <Dropdown.Root onOpenChange={(o) => o && loadTemplates()}>
           <Dropdown.Trigger asChild>
             <IconButton label={tr("composer:templates")} tooltipSide="top"><FileText size={16} /></IconButton>

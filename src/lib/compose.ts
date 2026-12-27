@@ -1,8 +1,8 @@
 import { t } from "./i18n";
-import { fullDateTime, weekdayTimeOf } from "./format";
+import { fileSize, fullDateTime, longDay, weekdayTimeOf } from "./format";
 import { sanitizeFragment } from "./sanitize";
 import { isEmail, sameAddr } from "./utils";
-import type { Account, Addr, DetailMessage, DraftData, OutgoingMessage, ThreadDetail } from "./api";
+import type { Account, Addr, DetailMessage, DraftData, OutgoingMessage, SharedLink, ThreadDetail } from "./api";
 
 export type ComposeMode = "new" | "reply" | "replyAll" | "forward";
 
@@ -173,6 +173,29 @@ export function swapSignature(html: string, from: string, to: string): string {
   const old = signatureHtml(from);
   if (old && html.includes(old)) return html.replace(old, signatureHtml(to));
   return !htmlToPlain(html) && to.trim() ? `<p></p>${signatureHtml(to)}` : html;
+}
+
+/** Paragraphe du message pour des fichiers déposés par lien : noms, taille, fin de validité, adresse
+ *  écrite en clair (le destinataire voit où mène le lien). Dans la langue de l'interface. */
+export function sharedLinkHtml(link: SharedLink): string {
+  // Guillemets échappés pour l'attribut seulement : `escapeHtml` sert aussi au texte comparé tel que
+  // l'éditeur l'écrit (signature, `swapSignature`), où ils restent tels quels.
+  const quote = (v: string) => escapeHtml(v).replace(/"/g, "&quot;");
+  const until = link.expiresAt ? t("composer:share.until", { date: longDay(new Date(link.expiresAt * 1000)) }) : "";
+  const intro = t("composer:share.intro", { count: link.names.length, names: link.names.join(", "), size: fileSize(link.size) });
+  return `<p>${escapeHtml(intro + until)}<br><a href="${quote(link.url)}">${escapeHtml(link.url)}</a></p>`;
+}
+
+/** Ajoute un paragraphe au corps, avant la signature si elle est encore intacte en fin de message. */
+export function insertBeforeSignature(html: string, paragraph: string, signature: string): string {
+  const sig = signatureHtml(signature);
+  const at = sig ? html.lastIndexOf(sig) : -1;
+  return at < 0 ? html + paragraph : html.slice(0, at) + paragraph + html.slice(at);
+}
+
+/** Corps du brouillon avec le paragraphe d'un dépôt par lien, avant la signature de l'expéditeur. */
+export function withSharedLink(d: Draft, account: Account | undefined, link: SharedLink): string {
+  return insertBeforeSignature(d.html, sharedLinkHtml(link), signatureOf(account, d.fromEmail));
 }
 
 /** Texte brut → paragraphes HTML (lignes vides = nouveaux paragraphes). */

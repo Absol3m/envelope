@@ -26,6 +26,7 @@ use crate::picks;
 use crate::reminders;
 use crate::rules;
 use crate::scheduled;
+use crate::share;
 use crate::templates::{self, Template};
 use crate::AppState;
 use envelope_core::addr::Addr;
@@ -189,12 +190,7 @@ async fn authorize_in_browser(
     provider: OAuthProvider,
     email: &str,
 ) -> Result<oauth::OAuthTokens> {
-    let auth = oauth::authorize(provider, |url| {
-        app.opener()
-            .open_url(url, None::<&str>)
-            .map_err(|e| AppError::Auth((e.to_string()).into()))
-    })
-    .await?;
+    let auth = oauth::authorize(provider, browser(app)).await?;
     oauth::check_authorized_email(auth.email.as_deref(), email)?;
     Ok(auth.tokens)
 }
@@ -969,6 +965,112 @@ pub async fn set_thread_starred(
     run_action(&state, thread_id, Action::SetStarred(starred))
         .await
         .map(drop)
+}
+
+/// Ouvre une adresse dans le navigateur du système (connexion à un service).
+fn browser(app: &AppHandle) -> impl FnOnce(&str) -> Result<()> + '_ {
+    move |url| {
+        app.opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| AppError::Auth((e.to_string()).into()))
+    }
+}
+
+/// Services de dépôt des grosses pièces jointes (envoyées par lien).
+#[tauri::command]
+pub async fn share_services(state: State<'_, AppState>) -> Result<Vec<share::ShareService>> {
+    share::list(&state.db).await
+}
+
+#[tauri::command]
+pub async fn share_add_key(
+    state: State<'_, AppState>,
+    kind: share::Kind,
+    label: String,
+    api_key: String,
+    region: Option<String>,
+    expiry_days: i64,
+) -> Result<share::ShareService> {
+    share::add_key(&state.db, kind, label, api_key, region, expiry_days).await
+}
+
+#[tauri::command]
+pub async fn share_connect_nextcloud(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    server: String,
+    expiry_days: i64,
+) -> Result<share::ShareService> {
+    share::add_nextcloud(&state.db, &server, expiry_days, browser(&app)).await
+}
+
+#[tauri::command]
+pub async fn share_connect_cloud(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    kind: share::Kind,
+) -> Result<share::ShareService> {
+    share::add_cloud(&state.db, kind, browser(&app)).await
+}
+
+#[tauri::command]
+pub async fn share_remove(state: State<'_, AppState>, id: String) -> Result<()> {
+    share::remove(&state.db, &id).await
+}
+
+#[tauri::command]
+pub async fn share_set_expiry(
+    state: State<'_, AppState>,
+    id: String,
+    expiry_days: i64,
+) -> Result<()> {
+    share::set_expiry(&state.db, &id, expiry_days).await
+}
+
+/// Ouvre le sélecteur natif puis dépose les fichiers choisis ; `None` si l'utilisateur annule le choix.
+/// Progression : canal `on_progress` ; `share_cancel(upload_id)` interrompt le dépôt.
+#[tauri::command]
+pub async fn share_upload(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    service_id: String,
+    upload_id: String,
+    on_progress: tauri::ipc::Channel<share::Progress>,
+) -> Result<Option<share::SharedLink>> {
+    use tauri_plugin_dialog::DialogExt;
+    let texts = crate::native_text::get();
+    let picker = app.dialog().file().set_title(&texts.share_pick_title);
+    let Some(picked) = tokio::task::spawn_blocking(move || picker.blocking_pick_files())
+        .await
+        .map_err(|e| AppError::Invalid(e.to_string().into()))?
+    else {
+        return Ok(None);
+    };
+    let paths = picked
+        .into_iter()
+        .map(picks::dialog_path)
+        .collect::<Result<Vec<_>>>()?;
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    let progress = |p| {
+        let _ = on_progress.send(p);
+    };
+    share::upload(
+        &state.db,
+        &state.uploads,
+        &service_id,
+        &upload_id,
+        paths,
+        progress,
+    )
+    .await
+    .map(Some)
+}
+
+#[tauri::command]
+pub fn share_cancel(state: State<'_, AppState>, upload_id: String) {
+    state.uploads.cancel(&upload_id);
 }
 
 /// Filtres du serveur (Sieve) d'un compte : état, installation des règles, retrait.

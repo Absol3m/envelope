@@ -2,8 +2,9 @@ import { i18next, t } from "./i18n";
 import { isEmail, sameAddr } from "./utils";
 import { compileSpec, parseSearch, type SearchableMessage } from "./searchSpec";
 import { classify } from "./categories";
+import { DEFAULT_EXPIRY_DAYS, linkExpires, SHARE_NAMES } from "./share";
 import type { FolderRole } from "./bindings/FolderRole";
-import type { Account, Backend, ReminderKind, Rule, Detected, DiskEncryption, LockStatus, OutgoingMessage, Template, DetailAttachment, DetailMessage, FolderRow, McpInfo, PgpAcceptanceInfo, PgpKeyInfo, PgpSigningInfo, SmimeCertInfo, ThreadDetail, ThreadQuery, ThreadSummary } from "./api";
+import type { Account, Backend, ReminderKind, Rule, Detected, DiskEncryption, LockStatus, OutgoingMessage, Template, DetailAttachment, DetailMessage, FolderRow, McpInfo, PgpAcceptanceInfo, PgpKeyInfo, PgpSigningInfo, ShareKind, ShareService, SmimeCertInfo, ThreadDetail, ThreadQuery, ThreadSummary } from "./api";
 
 /* Boîte de démonstration : données crédibles, en mémoire. Sert à présenter l'interface sans
    compte (et en navigateur, hors Tauri). Les actions (lire, suivre, archiver) y sont réelles. */
@@ -80,6 +81,15 @@ const RULES: Rule[] = [{ id: 1, name: "Newsletters", enabled: true, accountId: n
 /** Comptes dont les règles sont « installées sur le serveur » (Sieve). */
 const SIEVE = new Set<string>();
 const sieveState = (accountId: string) => ({ installed: SIEVE.has(accountId), otherActive: null, kept: [] });
+
+/** Services de dépôt des grosses pièces jointes ; un dépôt de démonstration simule un fichier choisi. */
+const SHARES: ShareService[] = [{ id: "demo-nc", kind: "nextcloud", label: "alex@cloud.atelier-nord.fr", region: null, expiryDays: 14 }];
+const SHARE_CANCELLED = new Set<string>();
+const addShare = (kind: ShareKind, label: string, region: string | null, expiryDays: number) => {
+  const s: ShareService = { id: `demo-${SHARES.length + 1}-${kind}`, kind, label: label.trim() || SHARE_NAMES[kind], region, expiryDays };
+  SHARES.push(s);
+  return delay(s, 400);
+};
 
 let nextMsg = 1;
 let nextAtt = 1;
@@ -475,6 +485,26 @@ export const demoBackend: Backend = {
   sieveStatus: (accountId) => delay(sieveState(accountId), 150),
   sieveInstall: (accountId) => { SIEVE.add(accountId); return delay(sieveState(accountId), 300); },
   sieveRemove: (accountId) => { SIEVE.delete(accountId); return delay(sieveState(accountId), 200); },
+  shareServices: () => delay([...SHARES], 40),
+  shareAddKey: (kind, label, _apiKey, region, expiryDays) => addShare(kind, label, region, expiryDays),
+  shareConnectNextcloud: (server, expiryDays) => addShare("nextcloud", `alex@${server.replace(/^https?:\/\//, "").replace(/\/.*$/, "")}`, null, expiryDays),
+  shareConnectCloud: (kind) => addShare(kind, "alex.morel@example.com", null, DEFAULT_EXPIRY_DAYS),
+  shareRemove: (id) => { SHARES.splice(SHARES.findIndex((s) => s.id === id), 1); return delay(undefined, 60); },
+  shareSetExpiry: (id, expiryDays) => { const s = SHARES.find((x) => x.id === id); if (s) s.expiryDays = expiryDays; return delay(undefined, 40); },
+  shareUpload: async (serviceId, uploadId, onProgress) => {
+    const service = SHARES.find((s) => s.id === serviceId);
+    if (!service) throw new Error("service not found");
+    const names = [d("share.file")];
+    const total = 248_000_000;
+    for (let sent = 0; sent <= total; sent += total / 10) {
+      if (SHARE_CANCELLED.delete(uploadId)) throw new Error(t("errors:rust.share.cancelled"));
+      onProgress({ names, sent, total });
+      await delay(undefined, 150);
+    }
+    const expiresAt = linkExpires(service.kind) ? Math.floor(Date.now() / 1000) + service.expiryDays * 86_400 : null;
+    return { url: "https://cloud.atelier-nord.fr/s/Xk3pQ9demo", names, size: total, expiresAt };
+  },
+  shareCancel: (uploadId) => { SHARE_CANCELLED.add(uploadId); return delay(undefined, 10); },
   listTemplates: () => delay([...TEMPLATES].sort((a, b) => a.name.localeCompare(b.name)), 40),
   saveTemplate: (t) => {
     const i = TEMPLATES.findIndex((x) => x.name.toLowerCase() === t.name.trim().toLowerCase());

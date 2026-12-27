@@ -1917,6 +1917,7 @@ dependencies = [
  "cbc 0.2.1",
  "chrono",
  "cms 0.2.3",
+ "crc32fast",
  "der 0.7.10",
  "dunce",
  "envelope-appearance",

@@ -28,6 +28,7 @@ mod private;
 mod reminders;
 mod rules;
 mod scheduled;
+mod share;
 mod smime;
 mod smime_send;
 mod smime_store;
@@ -54,6 +55,8 @@ pub struct AppState {
     pub actions: tokio::sync::Mutex<()>,
     /// Chemins choisis dans les sélecteurs natifs (import, export) : l'interface n'en voit que des jetons.
     pub picks: picks::Picks,
+    /// Dépôts de fichiers en cours (grosses pièces jointes par lien) : annulation.
+    pub uploads: share::Uploads,
 }
 
 /// Barrière du verrouillage : tant que l'application est verrouillée, toute commande hors celles du
@@ -183,6 +186,7 @@ pub fn run() {
                 sync: sync.clone(),
                 actions: tokio::sync::Mutex::new(()),
                 picks: picks::Picks::default(),
+                uploads: share::Uploads::default(),
             });
             tauri::async_runtime::spawn(scheduled::run(app.handle().clone()));
             tauri::async_runtime::spawn(reminders::run(app.handle().clone()));
@@ -274,6 +278,14 @@ pub fn run() {
             commands::sieve_status,
             commands::sieve_install,
             commands::sieve_remove,
+            commands::share_services,
+            commands::share_add_key,
+            commands::share_connect_nextcloud,
+            commands::share_connect_cloud,
+            commands::share_remove,
+            commands::share_set_expiry,
+            commands::share_upload,
+            commands::share_cancel,
             commands::move_thread,
             commands::move_thread_to_folder,
             commands::copy_thread_to_folder,

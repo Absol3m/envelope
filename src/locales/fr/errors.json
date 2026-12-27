@@ -215,6 +215,20 @@
       "other_active": "Un autre script de filtres est actif sur le serveur (« {{name}} ») : l'installation le remplacerait",
       "missing_extension": "Le serveur ne prend pas en charge l'extension Sieve « {{ext}} »",
       "refused": "Filtres du serveur (ManageSieve) : connexion refusée : {{detail}}"
+    },
+    "share": {
+      "expiry": "La validité du lien doit être comprise entre 1 et {{max}} jours",
+      "not_found": "Service de partage introuvable",
+      "api_key": "Une clé d'API est nécessaire",
+      "kind": "Service de partage non pris en charge",
+      "file_changed": "{{name}} a changé pendant le dépôt",
+      "cancelled": "Dépôt annulé",
+      "refused": "{{service}} a refusé la demande ({{status}}) : {{detail}}",
+      "unexpected": "Réponse inattendue de {{service}}",
+      "empty_file": "{{name}} est vide",
+      "server_url": "Adresse de serveur invalide (https:// obligatoire) : {{url}}",
+      "login_timeout": "Délai dépassé : connexion non terminée dans le navigateur",
+      "smash_region": "Région Smash inconnue : {{region}}"
     }
   },
   "load": "Chargement impossible",

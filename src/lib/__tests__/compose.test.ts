@@ -4,7 +4,7 @@ import type { ThreadDetail } from "../api";
 import type { Draft } from "../compose";
 import type { Account } from "../api";
 import { baseAccount as account } from "../mock";
-import { applyTemplate, knownAlias, senderOptions, signatureOf, templateBody, attachmentError, draftFrom, forgotAttachment, emailHtml, emptyDraft, signatureHtml, swapSignature, formatRecipient, htmlToPlain, isNeutralColor, parseRecipients, textToHtml, toOutgoing, withPrefix } from "../compose";
+import { applyTemplate, knownAlias, senderOptions, signatureOf, templateBody, attachmentError, draftFrom, forgotAttachment, emailHtml, emptyDraft, insertBeforeSignature, sharedLinkHtml, signatureHtml, swapSignature, formatRecipient, htmlToPlain, isNeutralColor, parseRecipients, textToHtml, toOutgoing, withPrefix } from "../compose";
 
 const msg = (over: Partial<ThreadDetail["messages"][number]>) => ({
   id: 1, messageId: "m1@x", references: [] as string[], folderId: 1, subject: "Budget", fromName: "Alice", fromAddr: "alice@x.fr",
@@ -43,6 +43,15 @@ describe("corps HTML", () => {
     expect(out).toContain('<p style="margin: 0px 0px 12px;">x</p>');
     expect(out).toContain("border-left");
     expect(out.startsWith("<div style=")).toBe(true);
+  });
+  it("lien de fichiers déposés : noms échappés, adresse en clair, inséré avant la signature", () => {
+    const p = sharedLinkHtml({ url: "https://c.fr/s/a\"b", names: ["<x>.zip", "b.pdf"], size: 2_500_000, expiresAt: null });
+    expect(p).toContain("&lt;x&gt;.zip, b.pdf");
+    expect(p).toContain('href="https://c.fr/s/a&quot;b"');
+    expect(p).toContain(">https://c.fr/s/a\"b</a>");
+    const body = "<p>Bonjour</p><p>--<br>Alex</p>";
+    expect(insertBeforeSignature(body, "<p>L</p>", "Alex")).toBe("<p>Bonjour</p><p>L</p><p>--<br>Alex</p>");
+    expect(insertBeforeSignature("<p>Bonjour</p>", "<p>L</p>", "Alex")).toBe("<p>Bonjour</p><p>L</p>");
   });
   it("code écrit en Markdown : police à chasse fixe, bloc qui garde ses retours à la ligne", () => {
     const out = emailHtml("<h1>T</h1><p><code>x</code></p><pre><code>a\n  b</code></pre>");

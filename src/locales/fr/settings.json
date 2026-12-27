@@ -212,5 +212,32 @@
     "contactsHint": "Relevés sur les signatures valides des messages ouverts ; servent à chiffrer pour ces personnes.",
     "protectNeedsPassword": "Sans mot de passe, la clé est gardée seulement dans le trousseau du système.",
     "incompleteChain": "Importé sans ses certificats intermédiaires : vos destinataires risquent de voir vos signatures comme non fiables. Exportez-le de nouveau avec toute sa chaîne de certification (depuis votre autorité de certification ou votre navigateur), puis réimportez-le."
+  },
+  "share": {
+    "title": "Gros fichiers par lien",
+    "hint": "Les fichiers trop lourds pour être joints sont déposés chez l'un de ces services ; le message porte un lien de téléchargement. Les secrets restent dans le trousseau du système.",
+    "service": "Service",
+    "server": "Adresse du serveur",
+    "apiKey": "Clé d'API",
+    "label": "Nom",
+    "labelPlaceholder": "Nom (facultatif)",
+    "region": "Région de la clé",
+    "expiry": "Validité du lien",
+    "days_one": "{{count}} jour",
+    "days_other": "{{count}} jours",
+    "connect": "Se connecter…",
+    "add": "Ajouter",
+    "waitBrowser": "Terminez la connexion dans votre navigateur…",
+    "remove": "Retirer",
+    "removeConfirm": "Retirer {{name}} ? Les fichiers déjà partagés restent en ligne.",
+    "failed": "Partage de fichiers : {{error}}",
+    "about": {
+      "nextcloud": "Votre Nextcloud : vous vous connectez dans votre navigateur et le serveur crée un mot de passe d'application (révocable dans ses réglages de sécurité). Les fichiers vont dans un dossier « Envelope », partagé en lecture seule avec une date d'expiration.",
+      "onedrive": "Utilise l'application Microsoft enregistrée dans l'onglet Comptes ; accès limité au dossier propre à l'application. Le lien reste valable tant que le dossier existe.",
+      "gdrive": "Utilise l'application Google enregistrée dans l'onglet Comptes (activez l'API Drive dans son projet) ; accès limité aux fichiers créés par Envelope. Le lien reste valable tant que le dossier existe.",
+      "transfernow": "Clé d'API de votre compte TransferNow (espace développeur).",
+      "smash": "Clé d'API et sa région, depuis le tableau de bord développeur de Smash.",
+      "filemail": "Clé d'API d'un compte Filemail payant (l'offre gratuite n'a pas d'accès à l'API)."
+    }
   }
 }

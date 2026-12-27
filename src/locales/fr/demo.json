@@ -125,6 +125,9 @@
     },
     "pgp": {
       "demoKey": "Démo <demo@example.com>"
+    },
+    "share": {
+      "file": "Maquettes du site v3.zip"
     }
   }
 }

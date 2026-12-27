@@ -1,4 +1,4 @@
-import { convertFileSrc, invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { toBackendError } from "./backendError";
 import { i18next, t } from "./i18n";
 
@@ -36,6 +36,10 @@ export type { PgpAcceptanceInfo } from "./bindings/PgpAcceptanceInfo";
 export type { PgpInspection } from "./bindings/PgpInspection";
 export type { PgpKeyInfo } from "./bindings/PgpKeyInfo";
 export type { PgpSignature } from "./bindings/PgpSignature";
+export type { ShareKind } from "./bindings/ShareKind";
+export type { ShareProgress } from "./bindings/ShareProgress";
+export type { ShareService } from "./bindings/ShareService";
+export type { SharedLink } from "./bindings/SharedLink";
 export type { SmimeCertInfo } from "./bindings/SmimeCertInfo";
 export type { SmimeInspection } from "./bindings/SmimeInspection";
 export type { SmimeSignature } from "./bindings/SmimeSignature";
@@ -83,6 +87,10 @@ import type { OAuthStatus } from "./bindings/OAuthStatus";
 import type { OutgoingMessage } from "./bindings/OutgoingMessage";
 import type { Rule } from "./bindings/Rule";
 import type { SieveState } from "./bindings/SieveState";
+import type { ShareKind } from "./bindings/ShareKind";
+import type { ShareProgress } from "./bindings/ShareProgress";
+import type { ShareService } from "./bindings/ShareService";
+import type { SharedLink } from "./bindings/SharedLink";
 import type { ReminderKind } from "./bindings/ReminderKind";
 import type { ScheduledSend } from "./bindings/ScheduledSend";
 import type { Template } from "./bindings/Template";
@@ -181,6 +189,18 @@ export interface Backend {
   /** Installe les règles du compte sur le serveur (refusé si un autre script est actif). */
   sieveInstall(accountId: string): Promise<SieveState>;
   sieveRemove(accountId: string): Promise<SieveState>;
+  /** Services de dépôt des grosses pièces jointes, envoyées par lien. */
+  shareServices(): Promise<ShareService[]>;
+  /** TransferNow, Smash (avec la région de la clé), Filemail. */
+  shareAddKey(kind: ShareKind, label: string, apiKey: string, region: string | null, expiryDays: number): Promise<ShareService>;
+  /** Connexion dans le navigateur ; la promesse attend l'accord de l'utilisateur. */
+  shareConnectNextcloud(server: string, expiryDays: number): Promise<ShareService>;
+  shareConnectCloud(kind: "onedrive" | "gdrive"): Promise<ShareService>;
+  shareRemove(id: string): Promise<void>;
+  shareSetExpiry(id: string, expiryDays: number): Promise<void>;
+  /** Sélecteur natif, puis dépôt ; `null` si aucun fichier choisi. `uploadId` (choisi par l'appelant) sert à annuler. */
+  shareUpload(serviceId: string, uploadId: string, onProgress: (p: ShareProgress) => void): Promise<SharedLink | null>;
+  shareCancel(uploadId: string): Promise<void>;
   listTemplates(): Promise<Template[]>;
   /** Un modèle du même nom est remplacé. */
   saveTemplate(template: Omit<Template, "id">): Promise<Template>;
@@ -319,6 +339,18 @@ export const tauriBackend: Backend = {
   sieveStatus: (accountId) => invoke("sieve_status", { accountId }),
   sieveInstall: (accountId) => invoke("sieve_install", { accountId }),
   sieveRemove: (accountId) => invoke("sieve_remove", { accountId }),
+  shareServices: () => invoke("share_services"),
+  shareAddKey: (kind, label, apiKey, region, expiryDays) => invoke("share_add_key", { kind, label, apiKey, region, expiryDays }),
+  shareConnectNextcloud: (server, expiryDays) => invoke("share_connect_nextcloud", { server, expiryDays }),
+  shareConnectCloud: (kind) => invoke("share_connect_cloud", { kind }),
+  shareRemove: (id) => invoke("share_remove", { id }),
+  shareSetExpiry: (id, expiryDays) => invoke("share_set_expiry", { id, expiryDays }),
+  shareUpload: (serviceId, uploadId, onProgress) => {
+    const channel = new Channel<ShareProgress>();
+    channel.onmessage = onProgress;
+    return invoke("share_upload", { serviceId, uploadId, onProgress: channel });
+  },
+  shareCancel: (uploadId) => invoke("share_cancel", { uploadId }),
   listTemplates: () => invoke("list_templates"),
   saveTemplate: (template) => invoke("save_template", { template }),
   deleteTemplate: (id) => invoke("delete_template", { id }),

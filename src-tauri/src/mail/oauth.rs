@@ -202,8 +202,22 @@ pub async fn authorize(
     provider: OAuthProvider,
     open_browser: impl FnOnce(&str) -> Result<()>,
 ) -> Result<Authorized> {
+    authorize_scoped(provider, provider.config().scope, open_browser).await
+}
+
+/// Même flux, pour d'autres autorisations que la messagerie (dépôt de fichiers : `share`), avec
+/// l'application déjà enregistrée. Jetons distincts de ceux du compte : la messagerie garde les siens.
+pub async fn authorize_scoped(
+    provider: OAuthProvider,
+    scope: &'static str,
+    open_browser: impl FnOnce(&str) -> Result<()>,
+) -> Result<Authorized> {
     let client = provider.load_client().await?;
-    authorize_with(&provider.config(), &client, open_browser).await
+    let cfg = ProviderConfig {
+        scope,
+        ..provider.config()
+    };
+    authorize_with(&cfg, &client, open_browser).await
 }
 
 /// Le flux lui-même, indépendant du fournisseur (les points de terminaison viennent de `cfg`).

@@ -10,5 +10,6 @@
   "pgpPickTitle": "Choose an OpenPGP key file",
   "pgpFilter": "OpenPGP key",
   "smimePickTitle": "Choose a certificate file (PKCS#12)",
-  "smimeFilter": "Certificate (PKCS#12)"
+  "smimeFilter": "Certificate (PKCS#12)",
+  "sharePickTitle": "Files to send by link"
 }

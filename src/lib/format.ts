@@ -44,8 +44,12 @@ export function listDate(iso: string, now = new Date()): string {
 export const fullDate = (iso: string) => full().format(new Date(iso));
 
 /** Intitulé de groupe dans la liste : Aujourd'hui, Hier, 7 derniers jours, puis par mois. */
-/** Date calendaire courte et absolue (« 12 mars 26 »), jamais « hier » : pour une échéance, une validité. */
+/** Date calendaire courte et absolue (« 12 mars 26 »), jamais « hier » : pour une échéance, une validité à
+ *  l'écran (dans le texte d'un message envoyé : `longDay`). */
 export const formatDay = (d: Date) => dayMonthYear().format(d).replace(".", "");
+
+/** Date longue sans heure (« 10 janvier 2027 ») : dans le texte d'un message envoyé. */
+export const longDay = (d: Date) => dtf({ dateStyle: "long" }).format(d);
 
 export function groupLabel(iso: string, now = new Date()): string {
   const d = new Date(iso);

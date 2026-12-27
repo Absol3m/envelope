@@ -212,5 +212,32 @@
     "contactsHint": "Learned from valid signatures in messages you opened; used to encrypt to these people.",
     "protectNeedsPassword": "Without a password, the key is kept in the system keychain only.",
     "incompleteChain": "Imported without its intermediate certificates: recipients may see your signatures as untrusted. Re-export it with its full certificate chain (from your certificate authority or your browser) and import it again."
+  },
+  "share": {
+    "title": "Large files by link",
+    "hint": "Files too large to attach are uploaded to one of these services; the message carries a download link. Secrets stay in the system keychain.",
+    "service": "Service",
+    "server": "Server address",
+    "apiKey": "API key",
+    "label": "Name",
+    "labelPlaceholder": "Name (optional)",
+    "region": "Region of the key",
+    "expiry": "Link validity",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "connect": "Sign in…",
+    "add": "Add",
+    "waitBrowser": "Finish signing in in your browser…",
+    "remove": "Remove",
+    "removeConfirm": "Remove {{name}}? Files already shared stay online.",
+    "failed": "File sharing: {{error}}",
+    "about": {
+      "nextcloud": "Your Nextcloud: you sign in in your browser and the server creates an app password (revocable in its security settings). Files go to an “Envelope” folder, shared read-only with an expiry date.",
+      "onedrive": "Uses the Microsoft app registered in the Accounts tab; access limited to the app's own folder. The link stays valid as long as the folder exists.",
+      "gdrive": "Uses the Google app registered in the Accounts tab (enable the Drive API in its project); access limited to files created by Envelope. The link stays valid as long as the folder exists.",
+      "transfernow": "API key from your TransferNow account (developer section).",
+      "smash": "API key and its region, from the Smash developer dashboard.",
+      "filemail": "API key from a paid Filemail account (the free plan has no API access)."
+    }
   }
 }

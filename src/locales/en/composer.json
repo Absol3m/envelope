@@ -44,7 +44,7 @@
   "saveTemplate": "Save this message as a template",
   "ccBcc": "Cc / Bcc",
   "tooManyAttachments": "Too many attachments (maximum {{max}}).",
-  "attachmentsTooBig": "Attachments too large: {{size}} MB in total at most.",
+  "attachmentsTooBig": "Attachments too large: {{size}} MB in total at most. Send larger files by link (cloud button).",
   "readFailed": "couldn't read: {{name}}",
   "wrote": "On {{date}}, {{who}} wrote:",
   "forwarded": {
@@ -91,5 +91,18 @@
     "missing_other": "No S/MIME certificate for {{list}}: the message can't be encrypted. A certificate is learned when you open a signed message from that person.",
     "password": "Certificate password"
   },
-  "dropToAttach": "Drop to attach"
+  "dropToAttach": "Drop to attach",
+  "share": {
+    "button": "Send files by link",
+    "hint": "Large files: uploaded to the chosen service, the message carries the link",
+    "none": "No service configured yet",
+    "manage": "Manage services…",
+    "uploading": "Uploads in progress",
+    "progress": "{{names}} → {{service}}",
+    "cancel": "Cancel upload",
+    "failed": "Upload failed: {{error}}",
+    "intro_one": "Shared file: {{names}} ({{size}})",
+    "intro_other": "{{count}} shared files: {{names}} ({{size}})",
+    "until": ", available until {{date}}"
+  }
 }

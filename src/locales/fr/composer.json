@@ -44,7 +44,7 @@
   "saveTemplate": "Enregistrer ce message comme modèle",
   "ccBcc": "Cc / Cci",
   "tooManyAttachments": "Trop de pièces jointes (maximum {{max}}).",
-  "attachmentsTooBig": "Pièces jointes trop volumineuses : {{size}} Mo au total au maximum.",
+  "attachmentsTooBig": "Pièces jointes trop volumineuses : {{size}} Mo au total au maximum. Envoyez les plus gros fichiers par lien (bouton nuage).",
   "readFailed": "lecture impossible : {{name}}",
   "wrote": "Le {{date}}, {{who}} a écrit :",
   "forwarded": {
@@ -91,5 +91,18 @@
     "missing_other": "Aucun certificat S/MIME pour {{list}} : le message ne peut pas être chiffré. Un certificat est relevé à l'ouverture d'un message signé par ces personnes.",
     "password": "Mot de passe du certificat"
   },
-  "dropToAttach": "Déposez pour joindre"
+  "dropToAttach": "Déposez pour joindre",
+  "share": {
+    "button": "Envoyer des fichiers par lien",
+    "hint": "Gros fichiers : déposés chez le service choisi, le message porte le lien",
+    "none": "Aucun service configuré",
+    "manage": "Gérer les services…",
+    "uploading": "Dépôts en cours",
+    "progress": "{{names}} → {{service}}",
+    "cancel": "Annuler le dépôt",
+    "failed": "Échec du dépôt : {{error}}",
+    "intro_one": "Fichier partagé : {{names}} ({{size}})",
+    "intro_other": "{{count}} fichiers partagés : {{names}} ({{size}})",
+    "until": ", disponible jusqu'au {{date}}"
+  }
 }

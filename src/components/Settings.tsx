@@ -16,6 +16,7 @@ import { useMail, type SettingsTab } from "@/lib/store";
 import type { ColorsPref, ThemePref } from "@/lib/theme";
 import { cn, errText } from "@/lib/utils";
 import { ShortcutList } from "./Shortcuts";
+import { ShareSection } from "./ShareSection";
 import { SmimeSection } from "./SmimeSection";
 import { AddAccountForm } from "./AddAccountForm";
 import { RulesPanel } from "./RulesPanel";
@@ -217,6 +218,8 @@ function AccountsPanel() {
           </div>
         </Section>
       )}
+
+      <ShareSection />
 
       {backend.can.manageAccounts && (
         <Section title={tr("settings:addAccount")} hint={tr("settings:addAccountHint")}>

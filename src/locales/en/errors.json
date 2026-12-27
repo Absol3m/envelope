@@ -215,6 +215,20 @@
       "other_active": "Another filter script is active on the server (“{{name}}”): installing would replace it",
       "missing_extension": "The server doesn't support the Sieve extension “{{ext}}”",
       "refused": "Server filters (ManageSieve): sign-in refused: {{detail}}"
+    },
+    "share": {
+      "expiry": "Link validity must be between 1 and {{max}} days",
+      "not_found": "File sharing service not found",
+      "api_key": "An API key is required",
+      "kind": "Unsupported sharing service",
+      "file_changed": "{{name}} changed during the upload",
+      "cancelled": "Upload cancelled",
+      "refused": "{{service}} refused the request ({{status}}): {{detail}}",
+      "unexpected": "Unexpected response from {{service}}",
+      "empty_file": "{{name}} is empty",
+      "server_url": "Invalid server address (https:// required): {{url}}",
+      "login_timeout": "Timed out: sign-in not completed in the browser",
+      "smash_region": "Unknown Smash region: {{region}}"
     }
   },
   "load": "Couldn't load",

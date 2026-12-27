@@ -31,6 +31,7 @@ pub struct NativeTexts {
     pub pgp_filter: String,
     pub smime_pick_title: String,
     pub smime_filter: String,
+    pub share_pick_title: String,
 }
 
 /// Statique plutôt qu'`AppState` : l'invite du système et le port de rappel OAuth n'ont pas d'`AppHandle` sous la main.
