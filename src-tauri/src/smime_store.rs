@@ -33,9 +33,11 @@ pub struct SmimeCertInfo {
     pub protected: bool,
     pub not_before: i64,
     pub not_after: i64,
+    /// Notre certificat a été importé sans ses intermédiaires (export du Trousseau macOS, par exemple) : nos signatures
+    /// ne joignent pas la chaîne et paraissent « non fiables » chez qui ne l'a pas. Calculé à la lecture, jamais stocké.
+    #[sqlx(skip)]
+    pub incomplete_chain: bool,
 }
-
-const COLUMNS: &str = "fingerprint, subject, emails, has_secret, protected, not_before, not_after";
 
 pub fn invalid_p12() -> AppError {
     AppError::Invalid(msg!(
@@ -110,12 +112,41 @@ fn unix(t: &x509_cert::time::Time) -> i64 {
     i64::try_from(t.to_unix_duration().as_secs()).unwrap_or(0)
 }
 
+/// Colonnes de [`SmimeCertRow`] : celles de [`SmimeCertInfo`] et, pour nos seuls certificats importés sans intermédiaire,
+/// le certificat lui-même (de quoi voir s'il est auto-émis) ; rien de plus lu pour l'annuaire des correspondants.
+const ROW_COLUMNS: &str =
+    "fingerprint, subject, emails, has_secret, protected, not_before, not_after, \
+                           CASE WHEN has_secret AND chain = '[]' THEN der END AS lone_der";
+
+#[derive(sqlx::FromRow)]
+struct SmimeCertRow {
+    #[sqlx(flatten)]
+    info: SmimeCertInfo,
+    lone_der: Option<Vec<u8>>,
+}
+
+impl From<SmimeCertRow> for SmimeCertInfo {
+    /// Ni intermédiaire joint ni certificat auto-émis : le destinataire ne peut pas remonter à une racine qu'il connaît.
+    /// (Heuristique sur les noms ; compléter la chaîne : #147.)
+    fn from(r: SmimeCertRow) -> Self {
+        let incomplete_chain = r.lone_der.is_some_and(|der| {
+            Certificate::from_der(&der)
+                .is_ok_and(|c| c.tbs_certificate.issuer != c.tbs_certificate.subject)
+        });
+        SmimeCertInfo {
+            incomplete_chain,
+            ..r.info
+        }
+    }
+}
+
 pub async fn list(pool: &SqlitePool) -> Result<Vec<SmimeCertInfo>> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM smime_certs ORDER BY added_at DESC"
+    let rows: Vec<SmimeCertRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {ROW_COLUMNS} FROM smime_certs ORDER BY added_at DESC"
     )))
     .fetch_all(pool)
-    .await?)
+    .await?;
+    Ok(rows.into_iter().map(Into::into).collect())
 }
 
 /// Importe un fichier PKCS#12. `protect` : la clé est gardée chiffrée par `password` dans le trousseau.
@@ -156,12 +187,12 @@ pub async fn import_p12(
     let emails = crate::smime::cert_emails(&cert);
     let validity = &cert.tbs_certificate.validity;
     secrets::store_key_secret(KeyKind::Smime, &fp, sealed).await?;
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+    let row: SmimeCertRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "INSERT INTO smime_certs (fingerprint, der, chain, subject, emails, has_secret, protected, not_before, not_after, added_at) \
          VALUES (?,?,?,?,?,1,?,?,?,?) \
          ON CONFLICT(fingerprint) DO UPDATE SET der = excluded.der, chain = excluded.chain, subject = excluded.subject, \
          emails = excluded.emails, has_secret = 1, protected = excluded.protected \
-         RETURNING {COLUMNS}"
+         RETURNING {ROW_COLUMNS}"
     )))
     .bind(&fp)
     .bind(&bundle.leaf)
@@ -173,7 +204,8 @@ pub async fn import_p12(
     .bind(unix(&validity.not_after))
     .bind(crate::clock::now())
     .fetch_one(pool)
-    .await?)
+    .await?;
+    Ok(row.into())
 }
 
 /// Ouvre une clé privée lue dans le trousseau (PKCS#8 base64, chiffrée par le mot de passe si `protected`). `None` :
@@ -516,6 +548,44 @@ mod tests {
             .await
             .unwrap()
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn chaine_incomplete_signalee_pour_nos_certificats_seulement() {
+        let pool = crate::db::init_memory().await.unwrap();
+        let b = open_p12(&fixture("modern.p12"), "secret").unwrap();
+        let flags = |pool: SqlitePool| async move {
+            list(&pool)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|c| (c.fingerprint, c.incomplete_chain))
+                .collect::<Vec<_>>()
+        };
+        // Certificat final seul, la racine (auto-émise) seule : ni l'un ni l'autre n'est à nous.
+        remember_signer(&pool, std::slice::from_ref(&b.leaf))
+            .await
+            .unwrap();
+        remember_signer(&pool, std::slice::from_ref(&b.chain[0]))
+            .await
+            .unwrap();
+        assert!(flags(pool.clone()).await.iter().all(|(_, f)| !f));
+        sqlx::query("UPDATE smime_certs SET has_secret = 1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let leaf = fingerprint_of(&b.leaf);
+        for (fp, flag) in flags(pool.clone()).await {
+            assert_eq!(flag, fp == leaf, "seul le certificat final sans chaîne");
+        }
+        // Chaîne complétée : plus d'avertissement.
+        sqlx::query("UPDATE smime_certs SET chain = ? WHERE fingerprint = ?")
+            .bind(encode_chain(&b.chain).unwrap())
+            .bind(&leaf)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(flags(pool).await.iter().all(|(_, f)| !f));
     }
 
     #[test]

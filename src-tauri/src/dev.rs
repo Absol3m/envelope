@@ -652,10 +652,11 @@ pub async fn smime_p12_check(
         let own = crate::smime_store::own_cert(&pool, &email, false, None)
             .await?
             .ok_or_else(|| fail("certificat introuvable après import".into()))?;
-        if own.chain.is_empty() == with_chain {
+        if own.chain.is_empty() == with_chain || info.incomplete_chain == with_chain {
             return Err(fail(format!(
-                "chaîne importée : {} certificat(s), contraire à l'attendu",
-                own.chain.len()
+                "chaîne importée : {} certificat(s), avertissement {}, contraire à l'attendu",
+                own.chain.len(),
+                info.incomplete_chain
             )));
         }
         let anchors: Vec<_> = own

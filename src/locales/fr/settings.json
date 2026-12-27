@@ -210,6 +210,7 @@
     "mine": "Vos certificats",
     "contacts": "Certificats des correspondants",
     "contactsHint": "Relevés sur les signatures valides des messages ouverts ; servent à chiffrer pour ces personnes.",
-    "protectNeedsPassword": "Sans mot de passe, la clé est gardée seulement dans le trousseau du système."
+    "protectNeedsPassword": "Sans mot de passe, la clé est gardée seulement dans le trousseau du système.",
+    "incompleteChain": "Importé sans ses certificats intermédiaires : vos destinataires risquent de voir vos signatures comme non fiables. Exportez-le de nouveau avec toute sa chaîne de certification (depuis votre autorité de certification ou votre navigateur), puis réimportez-le."
   }
 }

@@ -1,4 +1,4 @@
-import { FileKey } from "lucide-react";
+import { FileKey, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { SmimeCertInfo } from "@/lib/api";
@@ -25,7 +25,13 @@ export function SmimeSection() {
     setBusy(true);
     try {
       const c = await backend.smimeImportPick(password, protect);
-      if (c) toast({ message: tr("settings:smime.imported", { name: c.emails[0] ?? c.subject }) });
+      if (c) {
+        const name = c.emails[0] ?? c.subject;
+        const message = tr("settings:smime.imported", { name });
+        toast(c.incompleteChain
+          ? { message: `${message} ${tr("settings:smime.incompleteChain")}`, tone: "error", duration: 10000 }
+          : { message });
+      }
       void reload();
     } catch (e) { fail("settings:smime.importFailed", e); } finally { setPassword(""); setBusy(false); }
   };
@@ -45,6 +51,12 @@ export function SmimeSection() {
           <div className="min-w-0 flex-1">
             <div className="selectable truncate font-medium">{c.emails.join(", ") || c.subject}</div>
             <div className="selectable truncate text-[11px] text-muted">{tr("settings:smime.validity", { from: day(c.notBefore), to: day(c.notAfter) })}</div>
+            {c.incompleteChain && (
+              <p className="mt-1 flex items-start gap-1 text-[11px] text-danger">
+                <TriangleAlert size={12} className="mt-px shrink-0" />
+                <span>{tr("settings:smime.incompleteChain")}</span>
+              </p>
+            )}
           </div>
           {c.hasSecret && <span className="shrink-0 text-[12px] text-muted">{c.protected ? tr("settings:smime.protected") : tr("settings:smime.keychain")}</span>}
           <button type="button" onClick={() => void remove(c)} className={btnGhost}>{tr("settings:smime.delete")}</button>

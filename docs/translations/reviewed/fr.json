@@ -866,6 +866,7 @@
  "settings:smime.contacts": "797588ee",
  "settings:smime.contactsHint": "c8a2f273",
  "settings:smime.protectNeedsPassword": "d18cc7ae",
+ "settings:smime.incompleteChain": "8e55b0cf",
  "shortcuts:navigation": "cf03cf2e",
  "shortcuts:next": "ffe8cf94",
  "shortcuts:click": "b93ec566",

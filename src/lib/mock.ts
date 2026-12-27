@@ -506,7 +506,7 @@ export const demoBackend: Backend = {
   smimeListCerts: () => delay([...SMIME_CERTS], 20),
   smimeImportPick: (password, protect) => {
     if (password !== "demo") return Promise.reject(new Error(t("demo:wrongPassword")));
-    const c: SmimeCertInfo = { fingerprint: `DEMO${SMIME_CERTS.length}`, subject: "CN=Demo", emails: ["demo@example.org"], hasSecret: true, protected: protect, notBefore: 1_700_000_000, notAfter: 1_900_000_000 };
+    const c: SmimeCertInfo = { fingerprint: `DEMO${SMIME_CERTS.length}`, subject: "CN=Demo", emails: ["demo@example.org"], hasSecret: true, protected: protect, notBefore: 1_700_000_000, notAfter: 1_900_000_000, incompleteChain: false };
     SMIME_CERTS.push(c);
     return delay(c, 60);
   },

@@ -210,6 +210,7 @@
     "mine": "Your certificates",
     "contacts": "Correspondents' certificates",
     "contactsHint": "Learned from valid signatures in messages you opened; used to encrypt to these people.",
-    "protectNeedsPassword": "Without a password, the key is kept in the system keychain only."
+    "protectNeedsPassword": "Without a password, the key is kept in the system keychain only.",
+    "incompleteChain": "Imported without its intermediate certificates: recipients may see your signatures as untrusted. Re-export it with its full certificate chain (from your certificate authority or your browser) and import it again."
   }
 }

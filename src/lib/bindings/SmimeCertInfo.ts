@@ -4,4 +4,9 @@ export type SmimeCertInfo = { fingerprint: string, subject: string, emails: Arra
 /**
  * La clé est chiffrée par le mot de passe du fichier : il faut le saisir pour déchiffrer ou signer.
  */
-protected: boolean, notBefore: number, notAfter: number, };
+protected: boolean, notBefore: number, notAfter: number, 
+/**
+ * Notre certificat a été importé sans ses intermédiaires (export du Trousseau macOS, par exemple) : nos signatures
+ * ne joignent pas la chaîne et paraissent « non fiables » chez qui ne l'a pas. Calculé à la lecture, jamais stocké.
+ */
+incompleteChain: boolean, };
