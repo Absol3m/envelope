@@ -167,6 +167,22 @@ describe("store (boîte de démonstration)", () => {
     expect(s.toasts[0].message).toBe("Libellé Factures ajouté");
   });
 
+  it("épingler : la conversation passe en tête de la liste, détacher la rend à sa place", async () => {
+    await boot();
+    const list = visibleThreads(useMail.getState());
+    const last = list[list.length - 1];
+    useMail.getState().togglePin(last.id);
+    await tick(1500);
+    const pinned = visibleThreads(useMail.getState());
+    expect(pinned[0].id).toBe(last.id);
+    expect(pinned[0].isPinned).toBe(true);
+    useMail.getState().togglePin(last.id);
+    await tick(1500);
+    const after = visibleThreads(useMail.getState());
+    expect(after.find((t) => t.id === last.id)?.isPinned).toBe(false);
+    expect(after[0].id).not.toBe(last.id);
+  });
+
   it("une sélection d'une seule conversation redevient la conversation ouverte", async () => {
     await boot();
     const [a, b] = visibleThreads(useMail.getState());

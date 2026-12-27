@@ -9,7 +9,7 @@ import { t as tr } from "@/lib/i18n";
 
 const shortcuts = (): { group: string; items: [string[], string][] }[] => [
   { group: tr("shortcuts:navigation"), items: [[["J"], tr("shortcuts:next")], [["⇧", tr("shortcuts:click")], tr("shortcuts:range")], [[...keys("mod"), tr("shortcuts:click")], tr("shortcuts:addToSelection")], [keys("mod+a"), tr("reader:selectAll")], [["K"], tr("shortcuts:previous")], [["/"], tr("shortcuts:search")], [keys("mod+k"), tr("reader:palette")], [["1", "–", "4"], tr("shortcuts:tabs")], [[tr("common:keys.escape")], tr("shortcuts:closeOrDeselect")]] },
-  { group: tr("shortcuts:actions"), items: [...DESTINATION_IDS.map((d): [string[], string] => [[DESTINATIONS[d].key], DESTINATIONS[d].label]), [["⌫"], tr("shortcuts:deleteForever")], [["S"], tr("shortcuts:star")], [["U"], tr("shortcuts:readUnread")], [["V"], tr("palette:moveToEllipsis")], [["L"], tr("palette:labelEllipsis")], [["Z"], tr("shortcuts:undoSend")]] },
+  { group: tr("shortcuts:actions"), items: [...DESTINATION_IDS.map((d): [string[], string] => [[DESTINATIONS[d].key], DESTINATIONS[d].label]), [["⌫"], tr("shortcuts:deleteForever")], [["S"], tr("shortcuts:star")], [["P"], tr("shortcuts:pin")], [["U"], tr("shortcuts:readUnread")], [["V"], tr("palette:moveToEllipsis")], [["L"], tr("palette:labelEllipsis")], [["Z"], tr("shortcuts:undoSend")]] },
   { group: tr("shortcuts:goTo"), items: [...NAV_MAILBOXES, ...NAV_SMART].filter((i) => i.go).map((i): [string[], string] => [["G", (i.go as string).toUpperCase()], i.label]) },
   { group: tr("shortcuts:application"), items: [[keys("mod+,"), settingsLabel()], [["?"], tr("shortcuts:thisHelp")]] },
 ];

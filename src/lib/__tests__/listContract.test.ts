@@ -7,7 +7,7 @@ import { demoBackend, listThreads, setDemoThreads, type MockThread } from "../mo
 /** Contrat de la liste : même scénario que le moteur Rust (src-tauri/src/mail/list_contract.rs), mêmes réponses attendues. */
 interface Scenario {
   folders: { id: number; account: string; role: MockThread["role"] }[];
-  threads: { id: number; account: string; folder: number; starred: boolean; attachments: boolean; reminder?: MockThread["reminder"]; messages: { from: [string, string]; subject: string; date: string; read: boolean; text: string; folder?: number; to?: [string | null, string][]; cc?: [string | null, string][] }[] }[];
+  threads: { id: number; account: string; folder: number; starred: boolean; pinned?: boolean; attachments: boolean; reminder?: MockThread["reminder"]; messages: { from: [string, string]; subject: string; date: string; read: boolean; text: string; folder?: number; to?: [string | null, string][]; cc?: [string | null, string][] }[] }[];
   queries: { name: string; query: ThreadQuery; ids: number[] }[];
   summaries: Record<string, Record<string, unknown>>;
 }
@@ -23,7 +23,7 @@ const demoThreads = (): MockThread[] =>
       isRead: m.read, isStarred: false, unsubscribe: null, authFail: null, oversize: false, size: null,
     }));
     return {
-      id: t.id, accountId: t.account, role: scenario.folders.find((f) => f.id === folderId)!.role, starred: t.starred, messages,
+      id: t.id, accountId: t.account, role: scenario.folders.find((f) => f.id === folderId)!.role, starred: t.starred, pinned: t.pinned, messages,
       attachments: t.attachments ? [{ id: t.id, messageId: messages[messages.length - 1].id, filename: "pj.pdf", mimeType: "application/pdf", size: 1, contentId: null, isInline: false, previewable: false }] : [],
       reminder: t.reminder,
     };

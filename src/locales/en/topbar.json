@@ -14,5 +14,7 @@
   "markUnread": "Mark as unread",
   "position": "{{index}} of {{total}}",
   "previous": "Previous",
-  "next": "Next"
+  "next": "Next",
+  "pin": "Pin to top",
+  "unpin": "Unpin"
 }

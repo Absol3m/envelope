@@ -35,6 +35,8 @@ struct Thread {
     account: String,
     folder: i64,
     starred: bool,
+    #[serde(default)]
+    pinned: bool,
     attachments: bool,
     reminder: Option<Reminder>,
     messages: Vec<Message>,
@@ -153,6 +155,13 @@ async fn seed(pool: &SqlitePool, s: &Scenario) {
     // Les agrégats d'abord, les rappels ensuite : `refresh_threads` retire un rappel de relance dès que la conversation grossit.
     let ids: HashSet<i64> = s.threads.iter().map(|t| t.id).collect();
     ingest::refresh_threads(pool, &ids).await.unwrap();
+    let pinned: Vec<i64> = s
+        .threads
+        .iter()
+        .filter(|t| t.pinned)
+        .map(|t| t.id)
+        .collect();
+    crate::mail::pins::set(pool, &pinned, true).await.unwrap();
     for (t, r) in s
         .threads
         .iter()

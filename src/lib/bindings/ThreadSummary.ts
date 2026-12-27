@@ -4,7 +4,12 @@ import type { ReminderKind } from "./ReminderKind";
 /**
  * Une conversation dans la liste : agrégats + dernier expéditeur + participants.
  */
-export type ThreadSummary = { id: number, accountId: string, subject: string, snippet: string, lastMessageAt: string, messageCount: number, unreadCount: number, isStarred: boolean, hasAttachments: boolean, fromName: string | null, fromAddr: string | null, participants: string | null, 
+export type ThreadSummary = { id: number, accountId: string, subject: string, snippet: string, lastMessageAt: string, messageCount: number, unreadCount: number, isStarred: boolean, 
+/**
+ * Épinglée : en tête de la liste des conversations (réglage local, sans équivalent IMAP ; la recherche plein texte
+ * des outils MCP garde son propre ordre).
+ */
+isPinned: boolean, hasAttachments: boolean, fromName: string | null, fromAddr: string | null, participants: string | null, 
 /**
  * Dossier du dernier message : les résultats de recherche couvrent tous les dossiers, l'interface
  * en déduit le nom, le rôle et le compte à partir de sa liste de dossiers.

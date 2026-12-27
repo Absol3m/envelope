@@ -1,4 +1,4 @@
-import { AlarmClock, Check, Inbox, Mail, MailOpen, Paperclip, SearchX, Star, Trash2 } from "lucide-react";
+import { AlarmClock, Check, Inbox, Mail, MailOpen, Paperclip, Pin, SearchX, Star, Trash2 } from "lucide-react";
 import { startThreadDrag } from "@/lib/dragImage";
 import type { MouseEvent } from "react";
 import { t as tr } from "@/lib/i18n";
@@ -77,6 +77,7 @@ const Row = memo(function Row({ t, selected, compact, previews, checked, onSelec
           <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted">
             {folderName && <span className="max-w-[90px] truncate rounded bg-hover px-1.5 py-px text-[10.5px] font-medium text-muted" title={tr("list:folder", { name: folderName })}>{folderName}</span>}
             {t.hasAttachments && <Paperclip size={12} className="text-faint" />}
+            {t.isPinned && <Pin size={12} className="text-accent" aria-label={tr("list:pinned")} />}
             {t.isStarred && <Star size={12} className="fill-star text-star" />}
             {t.reminderKind && <ReminderBadge t={t} />}
             <span className={cn("tnum", unread && "font-medium text-fg/80")}>{listDate(t.lastMessageAt)}</span>

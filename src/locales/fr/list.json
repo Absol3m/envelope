@@ -28,5 +28,6 @@
     "notifications": "Notifications"
   },
   "selectedCount_one": "{{count}} conversation",
-  "selectedCount_other": "{{count}} conversations"
+  "selectedCount_other": "{{count}} conversations",
+  "pinned": "Épinglée"
 }

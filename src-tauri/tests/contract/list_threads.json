@@ -1,5 +1,5 @@
 {
- "_": "Contrat de la liste des conversations : le moteur Rust (src-tauri/src/mail/list_contract.rs) et la démo (src/lib/__tests__/listContract.test.ts) doivent donner les mêmes réponses à ces requêtes. « starred » et « attachments » portent sur le dernier message de la conversation.",
+ "_": "Contrat de la liste des conversations : le moteur Rust (src-tauri/src/mail/list_contract.rs) et la démo (src/lib/__tests__/listContract.test.ts) doivent donner les mêmes réponses à ces requêtes. « pinned » (épinglée, en tête de toute liste) est local ; « starred » et « attachments » portent sur le dernier message de la conversation.",
  "accounts": [
   "pro",
   "perso",
@@ -153,6 +153,7 @@
    "id": 5,
    "account": "perso",
    "starred": false,
+   "pinned": true,
    "attachments": false,
    "folder": 101,
    "messages": [
@@ -455,16 +456,16 @@
  ],
  "queries": [
   {
-   "name": "tout, rappel revenu en tête, report en cours masqué",
+   "name": "tout : épinglée en tête, puis rappel revenu, report en cours masqué",
    "query": {},
    "ids": [
+    5,
     9,
     15,
     12,
     13,
     10,
     7,
-    5,
     16,
     1,
     11,
@@ -482,11 +483,11 @@
     "role": "inbox"
    },
    "ids": [
+    5,
     9,
     15,
     12,
     13,
-    5,
     16,
     1,
     11,
@@ -515,10 +516,10 @@
     "accountId": "perso"
    },
    "ids": [
+    5,
     9,
     15,
     12,
-    5,
     8
    ]
   },
@@ -537,8 +538,8 @@
     "unreadOnly": true
    },
    "ids": [
-    7,
     5,
+    7,
     1,
     17
    ]
@@ -618,8 +619,8 @@
     "offset": 1
    },
    "ids": [
-    15,
-    12
+    9,
+    15
    ]
   },
   {
@@ -751,9 +752,9 @@
     "query": "apres:2026-03-05"
    },
    "ids": [
+    5,
     13,
     7,
-    5,
     16,
     1
    ]
@@ -774,8 +775,8 @@
     "query": "non-lu"
    },
    "ids": [
-    7,
     5,
+    7,
     1,
     17
    ]
@@ -817,9 +818,9 @@
     "query": "de:"
    },
    "ids": [
+    5,
     9,
     13,
-    5,
     16,
     11,
     2,
@@ -907,10 +908,10 @@
     "accountId": "perso"
    },
    "ids": [
+    5,
     9,
     15,
     12,
-    5,
     8
    ]
   },
@@ -920,7 +921,7 @@
     "limit": 0
    },
    "ids": [
-    9
+    5
    ]
   },
   {
@@ -937,13 +938,13 @@
     "limit": 100000
    },
    "ids": [
+    5,
     9,
     15,
     12,
     13,
     10,
     7,
-    5,
     16,
     1,
     11,
@@ -975,6 +976,20 @@
     13,
     16,
     1
+   ]
+  },
+  {
+   "name": "épinglée avant un rappel revenu (un compte)",
+   "query": {
+    "accountId": "perso",
+    "role": "inbox"
+   },
+   "ids": [
+    5,
+    9,
+    15,
+    12,
+    8
    ]
   }
  ],
@@ -1062,7 +1077,8 @@
    "folderId": 101,
    "reminderKind": null,
    "reminderDue": null,
-   "reminderFired": null
+   "reminderFired": null,
+   "isPinned": true
   },
   "6": {
    "id": 6,
@@ -1164,7 +1180,8 @@
    "folderId": 1,
    "reminderKind": null,
    "reminderDue": null,
-   "reminderFired": null
+   "reminderFired": null,
+   "isPinned": false
   },
   "12": {
    "id": 12,

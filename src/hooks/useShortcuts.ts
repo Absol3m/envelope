@@ -53,6 +53,7 @@ export function useShortcuts() {
         case "k": case "ArrowUp": e.preventDefault(); st.move(-1); break;
         case "Delete": case "Backspace": if (ids.length > 0 && isPurgeView(actionView(st, ids))) { e.preventDefault(); void st.deleteForever(ids); } break;
         case "s": if (ids.length > 0) st.toggleStar(ids); break;
+        case "p": if (ids.length > 0) st.togglePin(ids); break;
         case "u": if (ids.length > 0) st.toggleRead(ids); break;
         case "c": e.preventDefault(); useComposer.getState().compose(); break;
         case "r": e.preventDefault(); useComposer.getState().respond("reply"); break;

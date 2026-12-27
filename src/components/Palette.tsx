@@ -1,5 +1,5 @@
 import { Command } from "cmdk";
-import { Bot, Download, Folder, FolderInput, Forward, HardDrive, Inbox, Keyboard, Lock, Mail, MailOpen, Monitor, Moon, PenSquare, RefreshCw, Reply, ReplyAll, Search, Settings, Star, Sun, Tag, Trash2, Undo2 } from "lucide-react";
+import { Bot, Download, Folder, FolderInput, Forward, HardDrive, Inbox, Keyboard, Lock, Mail, MailOpen, Monitor, Moon, PenSquare, Pin, RefreshCw, Reply, ReplyAll, Search, Settings, Star, Sun, Tag, Trash2, Undo2 } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { useState } from "react";
 import type { FolderRow } from "@/lib/api";
@@ -35,6 +35,7 @@ export function Palette() {
   const many = picked.length > 1;
   const anyUnread = picked.some((x) => x.unreadCount > 0);
   const anyUnstarred = picked.some((x) => !x.isStarred);
+  const anyUnpinned = picked.some((x) => !x.isPinned);
   // Calculé seulement palette ouverte : elle reste montée et relit tout le store.
   const accountIds = s.paletteOpen && picked.length > 0 ? new Set(picked.map((x) => x.accountId)) : null;
   const folders = accountIds ? moveTargets(s.folders, accountIds) : [];
@@ -79,6 +80,7 @@ export function Palette() {
             ))}
             {isPurgeView(actionView(s, ids)) && <Item icon={Trash2} hint={["⌫"]} onSelect={run(() => void s.deleteForever(ids))}>{tr("topbar:deleteForever")}</Item>}
             <Item icon={Star} hint={["S"]} onSelect={run(() => s.toggleStar(ids))}>{anyUnstarred ? tr("topbar:star") : tr("topbar:unstar")}</Item>
+            <Item icon={Pin} hint={["P"]} onSelect={run(() => s.togglePin(ids))}>{anyUnpinned ? tr("topbar:pin") : tr("topbar:unpin")}</Item>
             <Item icon={anyUnread ? MailOpen : Mail} hint={["U"]} onSelect={run(() => s.toggleRead(ids))}>{anyUnread ? tr("topbar:markRead") : tr("topbar:markUnread")}</Item>
             {folders.length > 0 && <Item icon={FolderInput} hint={["V"]} onSelect={openMode("move")}>{tr("palette:moveToEllipsis")}</Item>}
             {labels.length > 0 && <Item icon={Tag} hint={["L"]} onSelect={openMode("label")}>{tr("palette:labelEllipsis")}</Item>}

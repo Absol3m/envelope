@@ -61,6 +61,8 @@ export interface MockThread {
   accountId: string;
   role: (typeof ROLES)[number];
   starred: boolean;
+  /** Épinglée (en tête des listes). */
+  pinned?: boolean;
   messages: DetailMessage[];
   attachments: DetailAttachment[];
   reminder?: { kind: ReminderKind; due: number; fired?: number };
@@ -222,6 +224,7 @@ function summarize(t: MockThread): ThreadSummary {
     messageCount: t.messages.length,
     unreadCount: t.messages.filter((m) => !m.isRead).length,
     isStarred: t.starred,
+    isPinned: !!t.pinned,
     hasAttachments: t.attachments.length > 0,
     fromName: last.fromName,
     fromAddr: last.fromAddr,
@@ -291,8 +294,8 @@ export function listThreads(q: ThreadQuery): ThreadSummary[] {
     return true;
   })
     .map(summarize)
-    // Comme le moteur : les conversations revenues (rappel échu) d'abord, puis la plus récente (texte, comme SQLite), à égalité l'identifiant le plus grand.
-    .sort((a, b) => Number(b.reminderFired !== null) - Number(a.reminderFired !== null) || (a.lastMessageAt < b.lastMessageAt ? 1 : a.lastMessageAt > b.lastMessageAt ? -1 : 0) || b.id - a.id)
+    // Comme le moteur : les épinglées, puis les conversations revenues (rappel échu), puis la plus récente (texte, comme SQLite), à égalité l'identifiant le plus grand.
+    .sort((a, b) => Number(b.isPinned) - Number(a.isPinned) || Number(b.reminderFired !== null) - Number(a.reminderFired !== null) || (a.lastMessageAt < b.lastMessageAt ? 1 : a.lastMessageAt > b.lastMessageAt ? -1 : 0) || b.id - a.id)
     .slice(...page(q));
 }
 
@@ -327,6 +330,10 @@ export const demoBackend: Backend = {
   },
   setStarred: (id, starred) => {
     find(id).starred = starred;
+    return delay(undefined, 80);
+  },
+  setPinned: (ids, pinned) => {
+    ids.forEach((id) => (find(id).pinned = pinned));
     return delay(undefined, 80);
   },
   moveThread: (id, _folderId, to) => {

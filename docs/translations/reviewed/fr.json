@@ -440,6 +440,7 @@
  "list:categories.notifications": "753a22b2",
  "list:selectedCount_one": "a3166f28",
  "list:selectedCount_other": "a79027c3",
+ "list:pinned": "f9312169",
  "lock:locked": "362fee96",
  "lock:title": "a4807e8d",
  "lock:enterPassword": "1d9407c2",
@@ -907,6 +908,7 @@
  "shortcuts:application": "b291beb8",
  "shortcuts:thisHelp": "a0687fd6",
  "shortcuts:title": "26669547",
+ "shortcuts:pin": "3e028252",
  "sidebar:exporting": "ab7d3e93",
  "sidebar:exported_one": "c032f465",
  "sidebar:exported_other": "53cfeb78",
@@ -990,5 +992,7 @@
  "topbar:markUnread": "5eeffe7d",
  "topbar:position": "8123ae72",
  "topbar:previous": "50f94286",
- "topbar:next": "bc981983"
+ "topbar:next": "bc981983",
+ "topbar:pin": "a94cf538",
+ "topbar:unpin": "2eba6a03"
 }

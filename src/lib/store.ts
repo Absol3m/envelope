@@ -112,6 +112,8 @@ interface State {
   /** Télécharge le contenu d'un message volumineux puis recharge sa conversation. */
   downloadMessage(messageId: number): Promise<void>;
   toggleStar(ids: Ids): void;
+  /** Épingle (en tête de la liste) ou détache ; un lot mixte est épinglé en entier. */
+  togglePin(ids: Ids): void;
   /** Pose un rappel (report ou relance) ; `at` en millisecondes. */
   remind(id: number, kind: ReminderKind, at: number): void;
   clearReminder(id: number): void;
@@ -554,6 +556,16 @@ export const useMail = create<State>((set, get) => {
           if (!starred && get().view.kind === "starred") get().select(visibleThreads(get()).find((x) => x.id !== t.id && x.isStarred)?.id ?? null);
         });
       }
+    },
+
+    togglePin(ids) {
+      const pinned = threadsOf(ids).some((t) => !t.isPinned);
+      const changed = new Set(threadsOf(ids).filter((t) => t.isPinned !== pinned).map((t) => t.id));
+      if (changed.size === 0) return;
+      const patch = (isPinned: boolean) => set((s) => ({ threads: s.threads.map((t) => (changed.has(t.id) ? { ...t, isPinned } : t)) }));
+      patch(pinned);
+      // Un seul appel pour le lot ; l'ordre de la liste change (épinglées en tête, peut-être hors de la page chargée) : relue une fois.
+      void optimistic(get().backend.setPinned([...changed], pinned), () => patch(!pinned), tr("errors:action"), () => void get().reload({ silent: true }));
     },
 
     moveTo(ids, to, targetFolderId) {

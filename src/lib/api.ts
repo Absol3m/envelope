@@ -107,6 +107,8 @@ export interface Backend {
   getThread(id: number): Promise<ThreadDetail>;
   setRead(threadId: number, read: boolean): Promise<void>;
   setStarred(threadId: number, starred: boolean): Promise<void>;
+  /** Épingle en tête de la liste (réglage local, sans serveur), tout un lot à la fois. */
+  setPinned(threadIds: number[], pinned: boolean): Promise<void>;
   moveThread(threadId: number, folderId: number, to: ServerDestination): Promise<void>;
   /** Vers un dossier précis du serveur, du même compte (`folderId` : dossier d'origine). */
   moveThreadToFolder(threadId: number, folderId: number, toFolderId: number): Promise<void>;
@@ -257,6 +259,7 @@ export const tauriBackend: Backend = {
   getThread: (threadId) => invoke("get_thread_detail", { threadId }),
   setRead: (threadId, read) => invoke("set_thread_read", { threadId, read }),
   setStarred: (threadId, starred) => invoke("set_thread_starred", { threadId, starred }),
+  setPinned: (threadIds, pinned) => invoke("set_threads_pinned", { threadIds, pinned }),
   moveThread: (threadId, folderId, to) => invoke("move_thread", { threadId, folderId, to }),
   moveThreadToFolder: (threadId, folderId, toFolderId) => invoke("move_thread_to_folder", { threadId, folderId, toFolderId }),
   copyThreadToFolder: (threadId, folderId, toFolderId) => invoke("copy_thread_to_folder", { threadId, folderId, toFolderId }),

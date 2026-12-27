@@ -15,6 +15,7 @@ use crate::mail::folders;
 use crate::mail::local;
 use crate::mail::mbox;
 use crate::mail::oauth::{self, OAuthProvider};
+use crate::mail::pins;
 use crate::mail::secrets::{self, Secret};
 use crate::mail::sentcopy;
 use crate::mail::sessions;
@@ -967,6 +968,16 @@ pub async fn set_thread_starred(
     run_action(&state, thread_id, Action::SetStarred(starred))
         .await
         .map(drop)
+}
+
+/// Épingle (en tête de la liste) ou détache ces conversations : réglage local, IMAP n'a pas d'équivalent.
+#[tauri::command]
+pub async fn set_threads_pinned(
+    state: State<'_, AppState>,
+    thread_ids: Vec<i64>,
+    pinned: bool,
+) -> Result<()> {
+    pins::set(&state.db, &thread_ids, pinned).await
 }
 
 #[tauri::command]

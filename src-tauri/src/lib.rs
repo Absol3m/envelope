@@ -270,6 +270,7 @@ pub fn run() {
             commands::smime_recipient_cert,
             commands::set_thread_read,
             commands::set_thread_starred,
+            commands::set_threads_pinned,
             commands::move_thread,
             commands::move_thread_to_folder,
             commands::copy_thread_to_folder,

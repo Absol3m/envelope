@@ -14,5 +14,7 @@
   "markUnread": "Marquer comme non lu",
   "position": "{{index}} sur {{total}}",
   "previous": "Précédente",
-  "next": "Suivante"
+  "next": "Suivante",
+  "pin": "Épingler en tête",
+  "unpin": "Détacher"
 }

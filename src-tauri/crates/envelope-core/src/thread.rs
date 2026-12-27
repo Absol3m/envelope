@@ -144,6 +144,9 @@ pub struct ThreadSummary {
     pub message_count: i64,
     pub unread_count: i64,
     pub is_starred: bool,
+    /// Épinglée : en tête de la liste des conversations (réglage local, sans équivalent IMAP ; la recherche plein texte
+    /// des outils MCP garde son propre ordre).
+    pub is_pinned: bool,
     pub has_attachments: bool,
     pub from_name: Option<String>,
     pub from_addr: Option<String>,
@@ -180,7 +183,7 @@ pub struct ThreadQuery {
 
 /// Le résumé vient des colonnes de `threads`, tenues à jour par `refresh_threads` (src-tauri/src/mail/ingest.rs).
 const SUMMARY_SELECT: &str = "SELECT t.id, t.account_id, t.subject, t.snippet, t.last_message_at, t.message_count, \
-    t.unread_count, t.is_starred, t.has_attachments, t.from_name, t.from_addr, t.participants, t.folder_id, \
+    t.unread_count, t.is_starred, t.is_pinned, t.has_attachments, t.from_name, t.from_addr, t.participants, t.folder_id, \
     r.kind AS reminder_kind, r.due_at AS reminder_due, r.fired_at AS reminder_fired \
     FROM threads t LEFT JOIN reminders r ON r.thread_id = t.id WHERE 1 = 1";
 
@@ -229,9 +232,9 @@ pub async fn list_threads(pool: &SqlitePool, q: &ThreadQuery) -> Result<Vec<Thre
         }
         qb.push(")");
     }
-    // Les conversations revenues (rappel échu) passent en tête, puis ordre chronologique.
+    // Les épinglées d'abord, puis les conversations revenues (rappel échu), puis ordre chronologique.
     let page = Page::new(q.limit, q.offset, 100);
-    qb.push(" ORDER BY r.fired_at IS NOT NULL DESC, t.last_message_at DESC, t.id DESC LIMIT ")
+    qb.push(" ORDER BY t.is_pinned DESC, r.fired_at IS NOT NULL DESC, t.last_message_at DESC, t.id DESC LIMIT ")
         .push_bind(page.limit)
         .push(" OFFSET ")
         .push_bind(page.offset);

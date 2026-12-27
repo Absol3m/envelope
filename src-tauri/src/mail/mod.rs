@@ -44,6 +44,7 @@ pub mod local;
 pub mod mbox;
 pub mod mime_util;
 pub mod oauth;
+pub mod pins;
 pub mod rawstore;
 pub mod secrets;
 pub mod sentcopy;
