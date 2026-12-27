@@ -5,11 +5,12 @@ import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { AlignCenter, AlignLeft, AlignRight, Bold, Heading2, Italic, Link2, List, ListOrdered, Palette, Quote, Redo2, RemoveFormatting, Strikethrough, Underline, Undo2 } from "lucide-react";
+import { AlignCenter, AlignLeft, AlignRight, Bold, Code2, Heading2, Italic, Link2, List, ListOrdered, Palette, Quote, Redo2, RemoveFormatting, Strikethrough, Underline, Undo2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { isEmail, isNeutralColor } from "@/lib/compose";
 import { cn } from "@/lib/utils";
 import { isMac } from "@/lib/platform";
+import { editorMode, MarkdownPaste, setEditorMode, type EditorMode } from "@/lib/markdown";
 import { btnGhost, IconButton } from "./ui/primitives";
 import { t as tr } from "@/lib/i18n";
 
@@ -36,6 +37,9 @@ export const ThemedColor = Color.extend({
     });
   },
 });
+
+/** Barre du bas de l'éditeur (mise en forme, lien, mode Markdown) : même hauteur dans tous les modes. */
+const barCls = "flex h-10 shrink-0 items-center gap-2 border-t border-border px-3";
 
 const COLORS = ["#15151a", "#dc2626", "#ea580c", "#ca8a04", "#16a34a", "#0891b2", "#2563eb", "#7c3aed", "#6b6b78"];
 
@@ -67,7 +71,7 @@ function Tool({ label, kbd, active, disabled, onClick, children }: { label: stri
   );
 }
 
-function FormatBar({ editor }: { editor: Editor }) {
+function FormatBar({ editor, onMarkdown }: { editor: Editor; onMarkdown: () => void }) {
   const [linkOpen, setLinkOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [linkError, setLinkError] = useState(false);
@@ -97,7 +101,7 @@ function FormatBar({ editor }: { editor: Editor }) {
 
   if (linkOpen) {
     return (
-      <div className="flex h-10 shrink-0 items-center gap-2 border-t border-border px-3">
+      <div className={barCls}>
         <Link2 size={15} className="shrink-0 text-muted" />
         <input
           autoFocus
@@ -149,21 +153,64 @@ function FormatBar({ editor }: { editor: Editor }) {
       </Dropdown.Root>
       <Tool label={tr("editor:clearFormatting")} onClick={() => chain().unsetAllMarks().clearNodes().unsetTextAlign().run()}><RemoveFormatting size={15} /></Tool>
       <span className="flex-1" />
+      <Tool label={tr("editor:writeMarkdown")} onClick={onMarkdown}><Code2 size={15} /></Tool>
+      <Sep />
       <Tool label={tr("editor:undo")} kbd="mod+z" disabled={!st.canUndo} onClick={() => chain().undo().run()}><Undo2 size={15} /></Tool>
       <Tool label={tr("editor:redo")} kbd={isMac ? "shift+mod+z" : "mod+y"} disabled={!st.canRedo} onClick={() => chain().redo().run()}><Redo2 size={15} /></Tool>
     </div>
   );
 }
 
-/** Éditeur de message : gras, italique, listes, citation, alignement, couleur, liens. Sortie en HTML. */
+/** Texte Markdown en cours d'écriture. L'éditeur n'est réécrit qu'à la première frappe : ouvrir
+ *  puis refermer le mode source sans rien changer garde la mise en forme d'origine. `lossy` (figé
+ *  à l'ouverture) : le contenu porte une couleur ou un alignement, que le Markdown n'écrit pas. */
+type Source = { text: string; lossy: boolean };
+
+function openSource(editor: Editor): Source {
+  let lossy = false;
+  editor.state.doc.descendants((node) => {
+    lossy ||= node.attrs.textAlign != null || node.marks.some((m) => m.attrs.color != null);
+    return !lossy;
+  });
+  return { text: editor.getMarkdown().trimEnd(), lossy };
+}
+
+function MarkdownSource({ text, lossy, onChange, onDone }: { text: string; lossy: boolean; onChange: (text: string) => void; onDone: () => void }) {
+  return (
+    <>
+      <textarea
+        autoFocus
+        aria-label={tr("editor:markdownSource")}
+        placeholder={tr("editor:placeholder")}
+        value={text}
+        spellCheck
+        onChange={(e) => onChange(e.target.value)}
+        className="selectable min-h-0 flex-1 resize-none bg-transparent px-4 py-3 font-mono text-[13px] leading-relaxed outline-none placeholder:text-faint"
+      />
+      <div className={cn(barCls, "text-[12px] text-muted")}>
+        <Code2 size={15} className="shrink-0" />
+        <span className="min-w-0 flex-1 truncate">{lossy ? tr("editor:markdownLossy") : tr("editor:markdownHint")}</span>
+        <button type="button" className={btnGhost} onClick={onDone}>{tr("editor:richText")}</button>
+      </div>
+    </>
+  );
+}
+
+/** Éditeur de message : gras, italique, listes, citation, alignement, couleur, liens. Sortie en HTML.
+ *  Le Markdown s'écrit de trois façons : raccourcis à la frappe (`**`, `#`, `-`, `>`), collage d'un
+ *  texte Markdown (mis en forme), ou mode source (texte Markdown converti à chaque frappe ; le mode
+ *  choisi est retenu pour les messages suivants). */
 export function RichEditor({ html, onChange, focusAtStart }: { html: string; onChange: (html: string) => void; focusAtStart: boolean }) {
+  const [mode, setMode] = useState(editorMode);
+  const [source, setSource] = useState<Source | null>(null);
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({ heading: { levels: [2, 3] }, link: { openOnClick: false, autolink: true, protocols: ["mailto"], HTMLAttributes: { rel: "noopener noreferrer" } } }),
+      StarterKit.configure({ heading: { levels: [1, 2, 3] }, link: { openOnClick: false, autolink: true, protocols: ["mailto"], HTMLAttributes: { rel: "noopener noreferrer" } } }),
       TextAlign.configure({ types: ["heading", "paragraph"] }),
       TextStyle,
       ThemedColor,
       Placeholder.configure({ placeholder: tr("editor:placeholder") }),
+      MarkdownPaste,
     ],
     content: html,
     autofocus: focusAtStart ? "start" : false,
@@ -172,6 +219,23 @@ export function RichEditor({ html, onChange, focusAtStart }: { html: string; onC
   });
   if (!editor) return null;
 
+  const switchTo = (m: EditorMode) => {
+    setEditorMode(m);
+    setMode(m);
+    setSource(null);
+    if (m === "rich") editor.commands.focus("end");
+  };
+
+  if (mode === "markdown") {
+    // Converti à l'ouverture, gardé dès la première frappe.
+    const src = source ?? openSource(editor);
+    const write = (text: string) => {
+      setSource({ ...src, text });
+      // Chaque frappe réécrit le document : hors de l'historique d'annulation (celui du texte suffit).
+      editor.chain().setMeta("addToHistory", false).setContent(text, { contentType: "markdown", emitUpdate: true }).run();
+    };
+    return <MarkdownSource text={src.text} lossy={src.lossy} onChange={write} onDone={() => switchTo("rich")} />;
+  }
   return (
     <>
       <div
@@ -184,7 +248,7 @@ export function RichEditor({ html, onChange, focusAtStart }: { html: string; onC
       >
         <EditorContent editor={editor} />
       </div>
-      <FormatBar editor={editor} />
+      <FormatBar editor={editor} onMarkdown={() => switchTo("markdown")} />
     </>
   );
 }

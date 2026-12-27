@@ -21,5 +21,10 @@
   "clearFormatting": "Effacer la mise en forme",
   "undo": "Annuler",
   "redo": "Rétablir",
-  "placeholder": "Écrivez votre message…"
+  "placeholder": "Écrivez votre message…",
+  "writeMarkdown": "Écrire en Markdown",
+  "markdownSource": "Message en Markdown",
+  "markdownHint": "Markdown : **gras**, *italique*, # titre, - liste, > citation, [lien](https://…)",
+  "markdownLossy": "Les couleurs et l'alignement ne s'écrivent pas en Markdown : modifier le texte ici les retire.",
+  "richText": "Texte mis en forme"
 }

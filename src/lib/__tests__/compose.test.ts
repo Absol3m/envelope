@@ -44,6 +44,12 @@ describe("corps HTML", () => {
     expect(out).toContain("border-left");
     expect(out.startsWith("<div style=")).toBe(true);
   });
+  it("code écrit en Markdown : police à chasse fixe, bloc qui garde ses retours à la ligne", () => {
+    const out = emailHtml("<h1>T</h1><p><code>x</code></p><pre><code>a\n  b</code></pre>");
+    expect(out).toContain('<h1 style="margin: 0px 0px 12px;">');
+    expect(out).toMatch(/<code style="font-family: ui-monospace/);
+    expect(out).toMatch(/<pre style="[^"]*white-space: pre-wrap/);
+  });
   it("les <span> sans attribut sont retirés, ceux qui portent une couleur restent", () => {
     const out = emailHtml('<p><span>a</span> <span style="color: rgb(220, 38, 38);">b</span></p>');
     expect(out).toContain('a <span style="color: rgb(220, 38, 38);">b</span>');

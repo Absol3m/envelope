@@ -21,5 +21,10 @@
   "clearFormatting": "Clear formatting",
   "undo": "Undo",
   "redo": "Redo",
-  "placeholder": "Write your message…"
+  "placeholder": "Write your message…",
+  "writeMarkdown": "Write in Markdown",
+  "markdownSource": "Message in Markdown",
+  "markdownHint": "Markdown: **bold**, *italic*, # heading, - list, > quote, [link](https://…)",
+  "markdownLossy": "Colors and alignment can't be written in Markdown: editing here removes them.",
+  "richText": "Formatted text"
 }
