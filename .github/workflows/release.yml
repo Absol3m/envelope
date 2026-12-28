@@ -209,7 +209,7 @@ jobs:
           subject-checksums: dist/SHA256SUMS
 
       - name: Publier
-        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ github.ref_name }}
           name: Envelope ${{ github.ref_name }}
@@ -223,7 +223,7 @@ jobs:
       # `latest.json` est remplacé à chaque publication. L'adresse « latest » de GitHub ne convient pas : elle ignore
       # les pré-versions. Publié en dernier, une fois la Release de la version complète.
       - name: Canal de mise à jour
-        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: updater
           name: Canal de mise à jour (ne pas supprimer)
