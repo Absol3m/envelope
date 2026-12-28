@@ -1918,7 +1918,7 @@ dependencies = [
  "chrono",
  "cms 0.2.3",
  "crc32fast",
- "der 0.7.10",
+ "der 0.8.3",
  "dunce",
  "envelope-appearance",
  "envelope-core",
@@ -1966,7 +1966,7 @@ dependencies = [
  "url",
  "utf7-imap",
  "uuid",
- "x509-cert 0.2.5",
+ "x509-cert 0.3.2",
  "xattr",
  "zeroize",
 ]

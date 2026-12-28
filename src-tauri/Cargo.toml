@@ -60,8 +60,8 @@ rustls-platform-verifier = "0.7"   # vérification des certificats par le systè
 # S/MIME en lecture : analyse CMS (sans ses options de cryptographie RSA, donc sans la crate `rsa`), certificats X.509,
 # chaîne de confiance (usage « e-mail ») vérifiée par webpki contre les autorités du système (jamais une liste embarquée).
 cms = { version = "0.2", default-features = false }
-der = { version = "0.7", features = ["std"] }
-x509-cert = { version = "0.2", default-features = false }
+der = { version = "0.8", features = ["std"] }
+x509-cert = { version = "0.3", default-features = false }
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "alloc", "std"] }
 rustls-native-certs = "0.8"
 # S/MIME : certificat et clé d'un fichier PKCS#12 (formats modernes et anciens), déchiffrement RSA + AES-CBC. `rsa` 0.10
