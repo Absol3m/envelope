@@ -47,7 +47,7 @@ async function demoSeal(accountId: string, message: OutgoingMessage): Promise<vo
 const TEMPLATES: Template[] = []; // rempli par `seed`, dans la langue active
 
 /** Compte IMAP type (champs communs aux comptes de la démo et des essais) : `over` précise ce qui change. */
-export const baseAccount = (over: Partial<Account> = {}): Account => ({ id: "a", email: "me@x.fr", displayName: "Moi", provider: "imap", authKind: "password", username: "me", imapHost: "imap.example.com", imapPort: 993, imapSecurity: "tls", smtpHost: "smtp.example.com", smtpPort: 465, smtpSecurity: "tls", syncStatus: "idle", syncError: null, lastSyncAt: null, signature: "", copySent: true, pendingCopies: 0, pendingCopyError: null, identities: [], ...over });
+export const baseAccount = (over: Partial<Account> = {}): Account => ({ id: "a", email: "me@x.fr", displayName: "Moi", provider: "imap", authKind: "password", username: "me", imapHost: "imap.example.com", imapPort: 993, imapSecurity: "tls", smtpHost: "smtp.example.com", smtpPort: 465, smtpSecurity: "tls", syncStatus: "idle", syncError: null, lastSyncAt: null, signature: "", protocol: "imap", jmapUrl: null, copySent: true, pendingCopies: 0, pendingCopyError: null, pendingActions: 0, identities: [], ...over });
 
 const ACCOUNTS: Account[] = [
   baseAccount({ id: "pro", email: "alex@atelier-nord.fr", displayName: "Alex Morel", username: "alex@atelier-nord.fr", lastSyncAt: ago(2), signature: "Alex Morel\nAtelier Nord", identities: [{ id: 1, name: "Atelier Nord", email: "contact@atelier-nord.fr", signature: "" }] }),

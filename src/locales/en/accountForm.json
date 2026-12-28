@@ -22,5 +22,10 @@
   "appPassword": "App password",
   "changeClient": "Change the client ID",
   "passwordOrApp": "Password (or app password)",
-  "connect": "Sign in"
+  "connect": "Sign in",
+  "jmapUrl": "JMAP server (optional: deduced from the address)",
+  "jmapHint": "Fastmail: use an API token instead of the password. Other servers: the account password or an app password.",
+  "passwordOrToken": "Password or API token",
+  "useJmap": "Use JMAP instead of IMAP",
+  "useImap": "Use IMAP and SMTP"
 }

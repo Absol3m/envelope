@@ -239,5 +239,7 @@
       "smash": "API key and its region, from the Smash developer dashboard.",
       "filemail": "API key from a paid Filemail account (the free plan has no API access)."
     }
-  }
+  },
+  "pendingActions_one": "1 action made offline, sent to the server at the next sync",
+  "pendingActions_other": "{{count}} actions made offline, sent to the server at the next sync"
 }

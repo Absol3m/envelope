@@ -349,6 +349,8 @@ pub struct MessageLoc<'a> {
 pub struct StoreOpts<'a> {
     /// Empreinte du message brut déjà rangé dans le magasin (`rawstore`).
     pub raw_hash: Option<&'a str>,
+    /// Identifiant du message sur un serveur JMAP (`Email.id`) ; `None` en IMAP et en local.
+    pub remote_id: Option<&'a str>,
     /// `false` : métadonnées des pièces jointes seulement ; leur contenu est extrait du message
     /// brut à la première ouverture (historique rapatrié : pas de copie disque systématique).
     pub lazy_attachments: bool,
@@ -417,8 +419,8 @@ pub async fn store_with(
     let res = sqlx::query(
         "INSERT INTO messages (account_id, folder_id, thread_id, uid, message_id, in_reply_to, references_ids, \
          subject, from_name, from_addr, to_addrs, cc_addrs, bcc_addrs, date, snippet, \
-         is_read, is_starred, has_attachments, size, unsub_url, unsub_mailto, unsub_one_click, raw_hash, draft_id, auth_fail, oversize, category) \
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) \
+         is_read, is_starred, has_attachments, size, unsub_url, unsub_mailto, unsub_one_click, raw_hash, draft_id, auth_fail, oversize, category, remote_id) \
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) \
          ON CONFLICT(folder_id, uid) DO NOTHING",
     )
     .bind(account_id)
@@ -448,6 +450,7 @@ pub async fn store_with(
     .bind(m.auth_fail)
     .bind(opts.oversize)
     .bind(m.category)
+    .bind(opts.remote_id)
     .execute(&mut *tx)
     .await?;
     if res.rows_affected() == 0 {
@@ -1348,6 +1351,7 @@ Content-Disposition: attachment; filename=\"gros.pdf\"\r\nContent-Transfer-Encod
             raw_hash: Some(""),
             lazy_attachments: true,
             oversize: true,
+            ..Default::default()
         };
         let thread = store_with(
             &pool,

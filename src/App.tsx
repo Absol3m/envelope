@@ -61,6 +61,9 @@ export default function App() {
         if (showsSent) void reload({ silent: true });
       }));
       unlisten.push(listen<{ accountId: string; remaining: number }>("mail:backfill", (e) => useMail.getState().setBackfill(e.payload.accountId, e.payload.remaining)));
+      unlisten.push(listen<{ accountId: string; error: string }>("actions:dropped", (e) => {
+        useMail.getState().toast({ message: tr("common:actionDropped", { error: describeStored(e.payload.error) }), tone: "error", duration: 8000 });
+      }));
       unlisten.push(listen("mail:status", () => { if (!isLocked()) void useMail.getState().refreshAccounts(); }));
       unlisten.push(listen<number>("reminders:fired", (e) => {
         if (isLocked()) return;

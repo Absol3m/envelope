@@ -109,6 +109,18 @@ pub enum AuthKind {
     OAuth2,
 }
 
+/// Protocole d'un compte (`accounts.protocol`) : IMAP pour lire et SMTP pour envoyer, ou JMAP pour tout (RFC 8620/8621).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, sqlx::Type)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export))]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "TEXT", rename_all = "lowercase")]
+pub enum Protocol {
+    #[default]
+    Imap,
+    Jmap,
+}
+
 /// État de la synchro d'un compte (`accounts.sync_status`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

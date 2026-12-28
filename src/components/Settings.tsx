@@ -7,6 +7,7 @@ import { pref } from "@/lib/pref";
 import { isTauri, type Account, type LockMethod, type McpInfo, type PgpAcceptance, type PgpAcceptanceInfo, type PgpKeyInfo, type PgpSigningInfo } from "@/lib/api";
 import { senderLabel, senderOptions } from "@/lib/compose";
 import { relativeTime } from "@/lib/format";
+import { serverFilesSent } from "@/lib/views";
 import { serverDraftsEnabled, setServerDrafts } from "@/lib/composer";
 import { customName, FREE_FONTS, type FontPref } from "@/lib/font";
 import { notificationsEnabled, sendNative, setNotificationsEnabled } from "@/lib/notify";
@@ -60,7 +61,7 @@ function Code({ title, text }: { title: string; text: string }) {
 /** Copie des messages envoyés dans « Envoyés », par compte (Gmail la range lui-même : réglage sans effet, grisé). */
 function CopySentField({ account }: { account: Account }) {
   const { backend, refreshAccounts, toast } = useMail(useShallow((s) => ({ backend: s.backend, refreshAccounts: s.refreshAccounts, toast: s.toast })));
-  const byServer = account.provider === "gmail";
+  const byServer = serverFilesSent(account);
   const change = (on: boolean) => backend.setAccountCopySent(account.id, on).then(refreshAccounts, (e) => toast({ message: String(e), tone: "error" }));
   return (
     <label className={cn("flex max-w-[420px] items-center gap-3 text-[13px]", byServer && "opacity-60")}>
@@ -178,10 +179,11 @@ function AccountsPanel() {
               <Avatar name={a.displayName} address={a.email} size={34} />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[13px] font-medium">{a.displayName ?? a.email}</p>
-                <p className="truncate text-[12px] text-muted">{a.email} · {a.authKind === "oauth2" ? "OAuth2" : tr("settings:password")}</p>
+                <p className="truncate text-[12px] text-muted">{a.email} · {a.protocol === "jmap" ? "JMAP" : a.authKind === "oauth2" ? "OAuth2" : tr("settings:password")}</p>
                 <p className={cn("text-[11.5px]", a.syncStatus === "error" ? "text-danger" : "text-faint")}>
                   {a.syncStatus === "error" ? describeStored(a.syncError) ?? tr("settings:syncError") : a.syncStatus === "syncing" ? tr("sidebar:syncing") : tr("sidebar:synced", { when: relativeTime(a.lastSyncAt) })}
                 </p>
+                {a.pendingActions > 0 && <p className="text-[11.5px] text-warn">{tr("settings:pendingActions", { count: a.pendingActions })}</p>}
                 {a.pendingCopies > 0 && <p className="text-[11.5px] text-warn" title={describeStored(a.pendingCopyError) ?? undefined}>{tr("settings:pendingCopies", { count: a.pendingCopies })}</p>}
               </div>
               {a.authKind === "oauth2" && a.syncStatus === "error" && (

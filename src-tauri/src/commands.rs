@@ -22,6 +22,7 @@ use crate::mail::sessions;
 use crate::mail::sieve;
 use crate::mail::smtp::{self, OutgoingMessage};
 use crate::mail::unsubscribe;
+use crate::mail::{jmap, remote};
 use crate::picks;
 use crate::reminders;
 use crate::rules;
@@ -31,6 +32,7 @@ use crate::templates::{self, Template};
 use crate::AppState;
 use envelope_core::addr::Addr;
 use envelope_core::contacts;
+use envelope_core::kinds::Protocol;
 use envelope_core::page::Page;
 use envelope_core::search::{self, FolderRow, MessageSummary};
 use envelope_core::thread::{self, ThreadDetail, ThreadQuery, ThreadSummary};
@@ -160,6 +162,24 @@ pub async fn list_accounts(state: State<'_, AppState>) -> Result<Vec<Account>> {
 #[tauri::command]
 pub async fn add_account(state: State<'_, AppState>, input: NewAccount) -> Result<Account> {
     let email = input.email.trim().to_string();
+    if input.protocol == Some(Protocol::Jmap) {
+        let session = jmap::session_url(&email, input.jmap_url.as_deref())?;
+        let username = input
+            .username
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| email.clone());
+        let created = account::create_jmap(
+            &state.db,
+            &email,
+            input.display_name.as_deref(),
+            &username,
+            input.password,
+            &session,
+        )
+        .await?;
+        state.sync.start(created.id.clone());
+        return Ok(created);
+    }
     let found = autoconfig::detect(&email).await?;
     let imap = input.imap.unwrap_or(found.imap);
     let smtp = input.smtp.unwrap_or(found.smtp);
@@ -176,6 +196,7 @@ pub async fn add_account(state: State<'_, AppState>, input: NewAccount) -> Resul
             username: &username,
             imap: &imap,
             smtp: &smtp,
+            jmap: None,
             secret: Secret::Password(input.password),
         },
     )
@@ -235,6 +256,7 @@ pub async fn add_oauth_account(
             username: &email,
             imap: &imap,
             smtp: &smtp,
+            jmap: None,
             secret: Secret::OAuth(tokens),
         },
     )
@@ -572,10 +594,11 @@ pub(crate) async fn deliver(
 ) -> Result<()> {
     let acct = account::get(&state.db, account_id).await?;
     let cred = account::resolve_credential(&acct).await?;
-    let raw = match sealed {
-        Some(sealed) => smtp::send_sealed(&acct, &cred, sealed).await?,
-        None => smtp::send(&acct, &cred, message).await?,
+    let out = match sealed {
+        Some(sealed) => remote::Outgoing::Sealed(sealed),
+        None => remote::Outgoing::Plain(message),
     };
+    let raw = remote::send(&acct, &cred, out).await?;
     // Copie dans « Envoyés » : mise en file dès maintenant (avant le retrait du brouillon, voir `sentcopy::enqueue`),
     // affichée une fois le reste fait ; sauf si le serveur la range lui-même (Gmail).
     let queued = if acct.keeps_sent_copy() {

@@ -45,17 +45,26 @@ impl async_imap::Authenticator for XOAuth2 {
     }
 }
 
-/// Connexion TCP bornée dans le temps (IMAP, ManageSieve).
+/// Connexion TCP bornée dans le temps (IMAP, ManageSieve). Un échec ici (réseau coupé, nom introuvable, délai dépassé)
+/// est « injoignable » : le serveur n'a rien dit, l'action peut attendre la reconnexion (voir `mail::pending`).
 pub(crate) async fn tcp_connect(host: &str, port: u16) -> Result<TcpStream> {
     let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect((host, port)))
         .await
         .map_err(|_| {
-            AppError::Invalid(msg!(
+            AppError::Unreachable(msg!(
                 "imap.timeout",
                 "connection timed out: {host}",
                 host = host
             ))
-        })??;
+        })?
+        .map_err(|e| {
+            AppError::Unreachable(msg!(
+                "net.unreachable",
+                "the server {host} can't be reached: {detail}",
+                host = host,
+                detail = e
+            ))
+        })?;
     tcp.set_nodelay(true)?;
     Ok(tcp)
 }

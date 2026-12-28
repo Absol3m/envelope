@@ -1,6 +1,6 @@
 //! Dossiers locaux (« Sur cet ordinateur ») et archivage en local.
 //!
-//! Archiver en local déplace des messages d'un compte IMAP vers un dossier qui n'existe que sur
+//! Archiver en local déplace des messages d'un compte (IMAP ou JMAP) vers un dossier qui n'existe que sur
 //! cette machine, comme les « Dossiers locaux » de Thunderbird mais sans passer par un export :
 //! le message brut est conservé tel quel (`rawstore`), l'index est reconstruit à partir de lui.
 //!
@@ -12,13 +12,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use chrono::DateTime;
-use futures::TryStreamExt;
 use sqlx::SqlitePool;
 
 use crate::error::{AppError, Result};
 use crate::mail::account::LOCAL_ID;
-use crate::mail::actions;
-use crate::mail::{folders, imap, ingest, rawstore, sessions};
+use crate::mail::remote::{Msg, Place, Remote};
+use crate::mail::{folders, ingest, rawstore};
 
 async fn ensure_local_folder(pool: &SqlitePool, folder_id: i64) -> Result<()> {
     let account: Option<String> = sqlx::query_scalar("SELECT account_id FROM folders WHERE id = ?")
@@ -141,9 +140,11 @@ pub async fn delete_folder(pool: &SqlitePool, folder_id: i64) -> Result<()> {
 #[derive(Debug, sqlx::FromRow)]
 struct Source {
     id: i64,
-    uid: i64,
+    #[sqlx(flatten)]
+    msg: Msg,
     account_id: String,
     path: String,
+    folder_remote: Option<String>,
     is_read: bool,
     is_starred: bool,
     raw_hash: Option<String>,
@@ -153,44 +154,56 @@ struct Source {
     oversize: bool,
 }
 
+impl Source {
+    fn place(&self) -> Place {
+        Place {
+            path: self.path.clone(),
+            remote_id: self.folder_remote.clone(),
+        }
+    }
+}
+
+/// Messages par compte puis par dossier (une connexion par compte).
+fn by_account(rows: &[&Source]) -> BTreeMap<String, BTreeMap<String, (Place, Vec<Msg>)>> {
+    let mut out: BTreeMap<String, BTreeMap<String, (Place, Vec<Msg>)>> = BTreeMap::new();
+    for r in rows {
+        out.entry(r.account_id.clone())
+            .or_default()
+            .entry(r.path.clone())
+            .or_insert_with(|| (r.place(), Vec::new()))
+            .1
+            .push(r.msg.clone());
+    }
+    out
+}
+
 /// Complète le brut des messages qui n'en ont pas encore (ancienne synchro) depuis le serveur.
 async fn fetch_missing_raw(pool: &SqlitePool, raw_dir: &Path, rows: &mut [Source]) -> Result<()> {
-    let mut wanted: BTreeMap<(String, String), Vec<i64>> = BTreeMap::new();
-    for r in rows.iter().filter(|r| no_raw(r)) {
-        wanted
-            .entry((r.account_id.clone(), r.path.clone()))
-            .or_default()
-            .push(r.uid);
-    }
-    for ((account_id, path), uids) in wanted {
-        let mut session = sessions::acquire(pool, &account_id).await?;
-        session.select(&path).await?;
-        let set = imap::uid_set(&uids);
-        let mut hashes: HashMap<i64, String> = HashMap::new();
-        {
-            let mut stream = session.uid_fetch(set, "(UID BODY.PEEK[])").await?;
-            while let Some(item) = stream.try_next().await? {
-                if let (Some(uid), Some(raw)) = (item.uid, item.body()) {
-                    hashes.insert(i64::from(uid), rawstore::put(raw_dir, raw).await?);
+    let wanted = by_account(&rows.iter().filter(|r| no_raw(r)).collect::<Vec<_>>());
+    for (account_id, folders) in wanted {
+        let mut remote = Remote::open(pool, &account_id).await?;
+        for (path, (at, msgs)) in folders {
+            let mut hashes: HashMap<i64, String> = HashMap::new();
+            for (uid, raw) in remote.fetch_raw(&at, &msgs).await? {
+                hashes.insert(uid, rawstore::put(raw_dir, &raw).await?);
+            }
+            for r in rows
+                .iter_mut()
+                .filter(|r| r.account_id == account_id && r.path == path)
+            {
+                if let Some(h) = hashes.get(&r.msg.uid) {
+                    r.raw_hash = Some(h.clone());
                 }
             }
         }
-        session.release();
-        for r in rows
-            .iter_mut()
-            .filter(|r| r.account_id == account_id && r.path == path)
-        {
-            if let Some(h) = hashes.get(&r.uid) {
-                r.raw_hash = Some(h.clone());
-            }
-        }
+        remote.release();
     }
     // Un message introuvable sur le serveur n'est pas archivable : on s'arrête avant d'écrire.
     if let Some(r) = rows.iter().find(|r| no_raw(r)) {
         return Err(AppError::NotFound(msg!(
             "not_found.server_message",
             "message {uid} not found on the server",
-            uid = r.uid
+            uid = r.msg.uid
         )));
     }
     Ok(())
@@ -219,7 +232,7 @@ pub async fn copy_to_local(
 ) -> Result<Copied> {
     ensure_local_folder(pool, to_folder).await?;
     let mut sources: Vec<Source> = sqlx::query_as(
-        "SELECT m.id, m.uid, m.account_id, f.path, m.is_read, m.is_starred, m.raw_hash, m.size, m.date, m.thread_id, m.oversize \
+        "SELECT m.id, m.uid, m.remote_id, m.account_id, f.path, f.remote_id AS folder_remote, m.is_read, m.is_starred, m.raw_hash, m.size, m.date, m.thread_id, m.oversize \
          FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.thread_id = ? AND m.folder_id = ? ORDER BY m.uid",
     )
     .bind(thread_id)
@@ -327,29 +340,19 @@ pub async fn archive(
     .await?;
 
     // Phase 2 : le serveur, seulement maintenant.
-    let mut by_account: BTreeMap<&str, BTreeMap<&str, Vec<i64>>> = BTreeMap::new();
-    for s in &sources {
-        by_account
-            .entry(&s.account_id)
-            .or_default()
-            .entry(&s.path)
-            .or_default()
-            .push(s.uid);
-    }
-    for (account_id, folders) in &by_account {
-        let mut session = sessions::acquire(pool, account_id).await?;
-        for (path, uids) in folders {
-            actions::delete_on_server(&mut session, path, uids)
-                .await
-                .map_err(|e| {
-                    AppError::Invalid(msg!(
-                        "local.copied_not_deleted",
-                        "copied locally but not deleted from the server: {detail}",
-                        detail = e
-                    ))
-                })?;
+    let accounts = by_account(&sources.iter().collect::<Vec<_>>());
+    for (account_id, folders) in &accounts {
+        let mut remote = Remote::open(pool, account_id).await?;
+        for (at, msgs) in folders.values() {
+            remote.destroy(at, msgs).await.map_err(|e| {
+                AppError::Invalid(msg!(
+                    "local.copied_not_deleted",
+                    "copied locally but not deleted from the server: {detail}",
+                    detail = e
+                ))
+            })?;
         }
-        session.release();
+        remote.release();
     }
 
     // Phase 3 : le cache.
@@ -366,7 +369,7 @@ pub async fn archive(
     ingest::refresh_threads(pool, &touched).await?;
     ingest::refresh_folder_unread(pool, from_folder).await?;
     ingest::refresh_folder_unread(pool, to_folder).await?;
-    Ok(by_account.keys().map(|a| a.to_string()).collect())
+    Ok(accounts.into_keys().collect())
 }
 
 /// Déplace la conversation d'un dossier local à un autre (base seulement).

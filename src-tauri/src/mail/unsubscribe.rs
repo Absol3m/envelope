@@ -12,6 +12,7 @@ use reqwest::Url;
 
 use crate::error::{AppError, Result};
 use crate::mail::account::{Account, Credential};
+use crate::mail::remote;
 use crate::mail::smtp::{self, OutgoingMessage};
 
 /// Lien https vers un nom de domaine public : seule forme que l'on ouvre ou appelle.
@@ -240,7 +241,9 @@ async fn send_mailto(account: &Account, cred: &Credential, mailto: &str) -> Resu
         encrypt: false,
         technology: smtp::SealTech::OpenPgp,
     };
-    smtp::send(account, cred, &out).await.map(drop)
+    remote::send(account, cred, remote::Outgoing::Plain(&out))
+        .await
+        .map(drop)
 }
 
 #[cfg(test)]

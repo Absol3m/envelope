@@ -28,10 +28,9 @@ fn http() -> Result<&'static reqwest::Client> {
     Ok(CLIENT.get_or_init(|| client))
 }
 
-/// Détecte les serveurs pour `email` (le domaine est validé avant toute requête réseau).
-pub async fn detect(email: &str) -> Result<Discovered> {
-    let email = email.trim();
-    let domain = email
+/// Domaine (en minuscules) d'une adresse, validé comme nom d'hôte avant toute requête réseau.
+pub(crate) fn email_domain(email: &str) -> Result<String> {
+    email
         .rsplit_once('@')
         .map(|(_, d)| d.trim().to_lowercase())
         .filter(|d| valid_hostname(d) && d.contains('.'))
@@ -41,7 +40,13 @@ pub async fn detect(email: &str) -> Result<Discovered> {
                 "invalid address: {email}",
                 email = email
             ))
-        })?;
+        })
+}
+
+/// Détecte les serveurs pour `email` (le domaine est validé avant toute requête réseau).
+pub async fn detect(email: &str) -> Result<Discovered> {
+    let email = email.trim();
+    let domain = email_domain(email)?;
 
     if let Some(found) = builtin(&domain, email, DiscoverySource::Builtin) {
         return Ok(found);

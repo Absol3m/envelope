@@ -40,6 +40,8 @@ export function AddAccountForm({ large = false }: { large?: boolean }) {
   const [detecting, setDetecting] = useState(false);
   const [status, setStatus] = useState<OAuthStatus>({ google: false, microsoft: false });
   const [forcePassword, setForcePassword] = useState(false);
+  const [jmap, setJmap] = useState(false); // JMAP (RFC 8620) plutôt qu'IMAP/SMTP : pas de détection
+  const [jmapUrl, setJmapUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -73,7 +75,7 @@ export function AddAccountForm({ large = false }: { large?: boolean }) {
     setError(null);
     try {
       await fn();
-      setEmail(""); setPassword(""); setClient({ id: "", secret: "" });
+      setEmail(""); setPassword(""); setClient({ id: "", secret: "" }); setJmapUrl("");
       await reload();
     } catch (e) {
       setError(String(e));
@@ -107,11 +109,14 @@ export function AddAccountForm({ large = false }: { large?: boolean }) {
     ...(guessed ? { imap: server(imapSrv.host.trim(), imapSrv.port, imapSrv.security), smtp: server(smtpSrv.host.trim(), smtpSrv.port, smtpSrv.security) } : {}),
   }));
 
+  const addJmap = () => run(() => backend.addAccount({ email: addr, password, protocol: "jmap", jmapUrl: jmapUrl.trim() || undefined }));
+
   return (
     <form
       className={cn("space-y-2.5", !large && "max-w-[420px]")}
       onSubmit={(e) => {
         e.preventDefault();
+        if (jmap) { if (isEmail(addr) && password) void addJmap(); return; }
         if (!detected) return;
         if (provider) void connect(provider);
         else void addWithPassword();
@@ -119,55 +124,70 @@ export function AddAccountForm({ large = false }: { large?: boolean }) {
     >
       <input className={field} type="email" autoFocus={large} autoComplete="off" placeholder={tr("accountForm:email")} value={email} onChange={(e) => setEmail(e.target.value)} />
 
-      {detecting && <p className="flex items-center gap-2 text-[12px] text-fg-muted"><Spinner /> {tr("accountForm:detecting")}</p>}
-
-      {detected && !detecting && (
-        <p className="selectable text-[12px] text-fg-muted">
-          {guessed
-            ? tr("accountForm:notFound")
-            : tr("accountForm:detected", { source: sourceLabel(detected.source), host: detected.imap.host })}
-        </p>
-      )}
-
-      {!detected || detecting ? null : provider && info ? (
+      {jmap ? (
         <>
-          {!configured && (
-            <div className="space-y-2 rounded-lg bg-black/[0.03] p-3 text-[12.5px] leading-relaxed text-fg-muted dark:bg-white/[0.05]">
-              <p className="font-medium text-fg">{tr("accountForm:createApp", { label: info.label })}</p>
-              <p>{tr("accountForm:noTwoFactor")}</p>
-              <ol className="selectable list-decimal space-y-1 pl-4">{info.steps.map((s) => <li key={s}>{s}</li>)}</ol>
-              <input className={field} autoComplete="off" spellCheck={false} placeholder={tr("accountForm:clientId")} value={client.id} onChange={(e) => setClient({ ...client, id: e.target.value })} />
-              {info.needsSecret && <input className={field} type="password" autoComplete="off" placeholder={tr("accountForm:clientSecret")} value={client.secret} onChange={(e) => setClient({ ...client, secret: e.target.value })} />}
-            </div>
-          )}
-          <button className={wide} disabled={busy || (!configured && !client.id.trim())}>
-            {busy && <Spinner />}
-            {configured ? tr("accountForm:signIn", { label: info.label }) : tr("accountForm:saveAndSignIn", { label: info.label })}
-          </button>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={btnGhost} onClick={() => setForcePassword(true)}>{tr("accountForm:appPassword")}</button>
-            {configured && (
-              <button type="button" className={btnGhost} disabled={busy} onClick={() => void backend.clearOAuthClient(provider).then(() => setStatus((s) => ({ ...s, [provider]: false })))}>
-                {tr("accountForm:changeClient")}
-              </button>
-            )}
-          </div>
-        </>
-      ) : (
-        <>
-          {guessed && (
-            <div className="space-y-2">
-              <ServerRow kind="imap" label="IMAP" value={imapSrv} onChange={setImapSrv} field={field} />
-              <ServerRow kind="smtp" label="SMTP" value={smtpSrv} onChange={setSmtpSrv} field={field} />
-            </div>
-          )}
-          <input className={field} type="password" autoComplete="off" placeholder={tr("accountForm:passwordOrApp")} value={password} onChange={(e) => setPassword(e.target.value)} />
-          <button className={wide} disabled={busy || detecting || !detected || !password || (guessed && (!imapSrv.host.trim() || !smtpSrv.host.trim() || !Number(imapSrv.port) || !Number(smtpSrv.port)))}>
+          <input className={field} autoComplete="off" spellCheck={false} placeholder={tr("accountForm:jmapUrl")} value={jmapUrl} onChange={(e) => setJmapUrl(e.target.value)} />
+          <p className="text-[12px] text-muted">{tr("accountForm:jmapHint")}</p>
+          <input className={field} type="password" autoComplete="off" placeholder={tr("accountForm:passwordOrToken")} value={password} onChange={(e) => setPassword(e.target.value)} />
+          <button className={wide} disabled={busy || !isEmail(addr) || !password}>
             {busy && <Spinner />}
             {large ? tr("accountForm:connect") : tr("settings:add")}
           </button>
         </>
+      ) : (
+        <>
+          {detecting && <p className="flex items-center gap-2 text-[12px] text-fg-muted"><Spinner /> {tr("accountForm:detecting")}</p>}
+
+          {detected && !detecting && (
+            <p className="selectable text-[12px] text-fg-muted">
+              {guessed
+                ? tr("accountForm:notFound")
+                : tr("accountForm:detected", { source: sourceLabel(detected.source), host: detected.imap.host })}
+            </p>
+          )}
+
+          {!detected || detecting ? null : provider && info ? (
+            <>
+              {!configured && (
+                <div className="space-y-2 rounded-lg bg-black/[0.03] p-3 text-[12.5px] leading-relaxed text-fg-muted dark:bg-white/[0.05]">
+                  <p className="font-medium text-fg">{tr("accountForm:createApp", { label: info.label })}</p>
+                  <p>{tr("accountForm:noTwoFactor")}</p>
+                  <ol className="selectable list-decimal space-y-1 pl-4">{info.steps.map((s) => <li key={s}>{s}</li>)}</ol>
+                  <input className={field} autoComplete="off" spellCheck={false} placeholder={tr("accountForm:clientId")} value={client.id} onChange={(e) => setClient({ ...client, id: e.target.value })} />
+                  {info.needsSecret && <input className={field} type="password" autoComplete="off" placeholder={tr("accountForm:clientSecret")} value={client.secret} onChange={(e) => setClient({ ...client, secret: e.target.value })} />}
+                </div>
+              )}
+              <button className={wide} disabled={busy || (!configured && !client.id.trim())}>
+                {busy && <Spinner />}
+                {configured ? tr("accountForm:signIn", { label: info.label }) : tr("accountForm:saveAndSignIn", { label: info.label })}
+              </button>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={btnGhost} onClick={() => setForcePassword(true)}>{tr("accountForm:appPassword")}</button>
+                {configured && (
+                  <button type="button" className={btnGhost} disabled={busy} onClick={() => void backend.clearOAuthClient(provider).then(() => setStatus((s) => ({ ...s, [provider]: false })))}>
+                    {tr("accountForm:changeClient")}
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              {guessed && (
+                <div className="space-y-2">
+                  <ServerRow kind="imap" label="IMAP" value={imapSrv} onChange={setImapSrv} field={field} />
+                  <ServerRow kind="smtp" label="SMTP" value={smtpSrv} onChange={setSmtpSrv} field={field} />
+                </div>
+              )}
+              <input className={field} type="password" autoComplete="off" placeholder={tr("accountForm:passwordOrApp")} value={password} onChange={(e) => setPassword(e.target.value)} />
+              <button className={wide} disabled={busy || detecting || !detected || !password || (guessed && (!imapSrv.host.trim() || !smtpSrv.host.trim() || !Number(imapSrv.port) || !Number(smtpSrv.port)))}>
+                {busy && <Spinner />}
+                {large ? tr("accountForm:connect") : tr("settings:add")}
+              </button>
+            </>
+          )}
+        </>
       )}
+      <button type="button" className={cn(btnGhost, "text-[12px]")} onClick={() => { setJmap(!jmap); setError(null); }}>{tr(jmap ? "accountForm:useImap" : "accountForm:useJmap")}</button>
       {error && <p className="selectable rounded-lg bg-danger/10 px-3 py-2 text-[12.5px] text-danger">{error}</p>}
     </form>
   );

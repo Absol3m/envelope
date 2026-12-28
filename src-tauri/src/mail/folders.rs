@@ -1,4 +1,5 @@
-//! Dossiers personnels : créer, renommer, supprimer — sur cet ordinateur (`local`) ou sur le serveur IMAP du compte.
+//! Dossiers personnels : créer, renommer, supprimer — sur cet ordinateur (`local`) ou sur le serveur du compte (IMAP ou
+//! JMAP : les règles de nom diffèrent, la base suit de la même façon).
 //!
 //! Côté serveur, seuls les dossiers sans rôle (ni réception, ni envoyés, ni corbeille…) se renomment ou se suppriment,
 //! et un dossier ne se supprime que vide et sans sous-dossier : DELETE efface les messages pour de bon.
@@ -14,8 +15,9 @@ use tokio::sync::Mutex;
 use crate::error::{AppError, Result};
 use crate::mail::account::LOCAL_ID;
 use crate::mail::imap::{self, ImapSession};
+use crate::mail::remote::Remote;
 use crate::mail::sync::{decode_mutf7, upsert_folder};
-use crate::mail::{ingest, local, sessions};
+use crate::mail::{ingest, jmap, local};
 
 pub(crate) const MAX_NAME: usize = 80;
 
@@ -59,6 +61,8 @@ struct Folder {
     path: String,
     role: Option<FolderRole>,
     delimiter: Option<String>,
+    /// Boîte JMAP ; `None` en IMAP.
+    remote_id: Option<String>,
 }
 
 impl Folder {
@@ -80,7 +84,7 @@ macro_rules! under_prefix {
 }
 
 async fn folder(pool: &SqlitePool, folder_id: i64) -> Result<Folder> {
-    sqlx::query_as("SELECT account_id, path, role, delimiter FROM folders WHERE id = ?")
+    sqlx::query_as("SELECT account_id, path, role, delimiter, remote_id FROM folders WHERE id = ?")
         .bind(folder_id)
         .fetch_optional(pool)
         .await?
@@ -135,6 +139,8 @@ struct NewFolder {
     path: String,
     delimiter: Option<String>,
     top_level: Option<Vec<(String, Option<String>)>>,
+    /// JMAP : boîte parente et nom tel quel.
+    mailbox: Option<(Option<String>, String)>,
 }
 
 async fn plan_create(
@@ -158,6 +164,7 @@ async fn plan_create(
                 path: format!("{}{d}{}", p.path, server_name(name, Some(d))?),
                 delimiter: Some(d.to_string()),
                 top_level: None,
+                mailbox: None,
             }
         }
         None => {
@@ -181,6 +188,7 @@ async fn plan_create(
                 path,
                 delimiter,
                 top_level: Some(existing),
+                mailbox: None,
             }
         }
     };
@@ -211,7 +219,7 @@ async fn run_create(session: &mut ImapSession, pool: &SqlitePool, plan: NewFolde
 }
 
 /// Crée `name` dans le compte (sous `parent_id` s'il est donné) ; retourne l'identifiant du dossier.
-/// `actions` : verrou des actions IMAP, pris seulement pour un dossier du serveur.
+/// `actions` : verrou des actions sur le serveur, pris seulement pour un dossier du serveur.
 pub async fn create(
     pool: &SqlitePool,
     actions: &Mutex<()>,
@@ -225,24 +233,93 @@ pub async fn create(
             Some(_) => Err(no_hierarchy()),
         };
     }
-    let plan = plan_create(pool, account_id, parent_id, name).await?;
+    let jmap = crate::mail::account::get(pool, account_id).await?.protocol
+        == envelope_core::kinds::Protocol::Jmap;
+    // Tout ce qui se vérifie en base, avant de toucher au serveur.
+    let plan = if jmap {
+        plan_mailbox(pool, account_id, parent_id, name).await?
+    } else {
+        plan_create(pool, account_id, parent_id, name).await?
+    };
     let _guard = actions.lock().await;
-    let mut session = sessions::acquire(pool, account_id).await?;
-    let r = run_create(&mut session, pool, plan).await;
-    session.release(); // un refus du serveur (NO) laisse la session utilisable
+    let mut remote = Remote::open(pool, account_id).await?;
+    let r = match &mut remote {
+        Remote::Imap(s) => run_create(s, pool, plan).await,
+        Remote::Jmap(c) => run_mailbox(c, pool, plan).await,
+    };
+    remote.release(); // un refus du serveur (NO) laisse la session utilisable
     r
 }
 
-/// Renommage préparé : chemins avant et après (même parent).
+/// Boîte JMAP à créer : nom libre (le chemin l'échappe), parent désigné par son identifiant.
+async fn plan_mailbox(
+    pool: &SqlitePool,
+    account_id: &str,
+    parent_id: Option<i64>,
+    name: &str,
+) -> Result<NewFolder> {
+    let name = clean_name(name, &[])?;
+    let (path, parent) = match parent_id {
+        Some(id) => {
+            let p = folder(pool, id).await?;
+            if p.account_id != account_id {
+                return Err(AppError::Invalid(msg!(
+                    "folders.other_account",
+                    "this folder belongs to another account"
+                )));
+            }
+            let parent = p.remote_id.ok_or_else(no_hierarchy)?;
+            (
+                format!("{}{}{}", p.path, jmap::DELIMITER, jmap::escape(&name)),
+                Some(parent),
+            )
+        }
+        None => (jmap::escape(&name), None),
+    };
+    ensure_free(pool, account_id, &path).await?;
+    Ok(NewFolder {
+        account_id: account_id.to_string(),
+        path,
+        delimiter: Some(jmap::DELIMITER.to_string()),
+        top_level: None,
+        mailbox: Some((parent, name)),
+    })
+}
+
+async fn run_mailbox(c: &mut jmap::Client, pool: &SqlitePool, plan: NewFolder) -> Result<i64> {
+    let (parent, name) = plan.mailbox.as_ref().ok_or_else(no_hierarchy)?;
+    let id = c.create_mailbox(parent.as_deref(), name, None).await?;
+    Ok(sqlx::query_scalar(
+        "INSERT INTO folders (account_id, path, name, delimiter, remote_id) VALUES (?,?,?,?,?) RETURNING id",
+    )
+    .bind(&plan.account_id)
+    .bind(&plan.path)
+    .bind(name)
+    .bind(&plan.delimiter)
+    .bind(id)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Renommage préparé : chemins avant et après (même parent), et nom affiché après.
 struct Rename {
     from: String,
     to: String,
+    name: String,
 }
 
 async fn plan_rename(pool: &SqlitePool, f: &Folder, name: &str) -> Result<Option<Rename>> {
     ensure_personal(f)?;
     let (parent, _) = imap::split(&f.path, f.delimiter());
-    let to = format!("{parent}{}", server_name(name, f.delimiter())?);
+    let (leaf, name) = if f.remote_id.is_some() {
+        let name = clean_name(name, &[])?;
+        (jmap::escape(&name), name)
+    } else {
+        let leaf = server_name(name, f.delimiter())?;
+        let name = decode_mutf7(&leaf);
+        (leaf, name)
+    };
+    let to = format!("{parent}{leaf}");
     if to == f.path {
         return Ok(None);
     }
@@ -250,25 +327,34 @@ async fn plan_rename(pool: &SqlitePool, f: &Folder, name: &str) -> Result<Option
     Ok(Some(Rename {
         from: f.path.clone(),
         to,
+        name,
     }))
 }
 
-/// Sur le serveur puis en base ; les sous-dossiers suivent (RENAME les emporte).
+/// Sur le serveur (RENAME emporte les sous-dossiers ; une boîte JMAP garde ses enfants), puis en base.
 async fn run_rename(
-    session: &mut ImapSession,
+    remote: &mut Remote,
     pool: &SqlitePool,
     folder_id: i64,
     f: &Folder,
     r: Rename,
 ) -> Result<()> {
-    session.rename(&r.from, &r.to).await?;
-    // Abonnements : non bloquants (le serveur peut les avoir suivis lui-même).
-    let _ = session.unsubscribe(&r.from).await;
-    let _ = session.subscribe(&r.to).await;
+    match remote {
+        Remote::Imap(session) => {
+            session.rename(&r.from, &r.to).await?;
+            // Abonnements : non bloquants (le serveur peut les avoir suivis lui-même).
+            let _ = session.unsubscribe(&r.from).await;
+            let _ = session.subscribe(&r.to).await;
+        }
+        Remote::Jmap(c) => {
+            let id = f.remote_id.as_deref().ok_or_else(no_hierarchy)?;
+            c.rename_mailbox(id, &r.name).await?;
+        }
+    }
     let mut tx = pool.begin().await?;
     sqlx::query("UPDATE folders SET path = ?, name = ? WHERE id = ?")
         .bind(&r.to)
-        .bind(decode_mutf7(imap::leaf(&r.to, f.delimiter())))
+        .bind(&r.name)
         .bind(folder_id)
         .execute(&mut *tx)
         .await?;
@@ -302,9 +388,9 @@ pub async fn rename(
         return Ok(());
     };
     let _guard = actions.lock().await;
-    let mut session = sessions::acquire(pool, &f.account_id).await?;
-    let r = run_rename(&mut session, pool, folder_id, &f, plan).await;
-    session.release();
+    let mut remote = Remote::open(pool, &f.account_id).await?;
+    let r = run_rename(&mut remote, pool, folder_id, &f, plan).await;
+    remote.release();
     r
 }
 
@@ -333,21 +419,30 @@ async fn check_delete(pool: &SqlitePool, f: &Folder) -> Result<()> {
 
 /// Vérifie sur le serveur qu'il est vide (la base peut être en retard), le supprime, puis l'enlève de la base.
 async fn run_delete(
-    session: &mut ImapSession,
+    remote: &mut Remote,
     pool: &SqlitePool,
     folder_id: i64,
     f: &Folder,
 ) -> Result<()> {
-    let count = session.status(&f.path, "(MESSAGES)").await?.exists;
-    if count > 0 {
-        return Err(AppError::Invalid(msg!(
-            "local.folder_not_empty",
-            "this folder contains {count} messages: empty it first",
-            count = count
-        )));
+    match remote {
+        Remote::Imap(session) => {
+            let count = session.status(&f.path, "(MESSAGES)").await?.exists;
+            if count > 0 {
+                return Err(AppError::Invalid(msg!(
+                    "local.folder_not_empty",
+                    "this folder contains {count} messages: empty it first",
+                    count = count
+                )));
+            }
+            session.delete(&f.path).await?;
+            let _ = session.unsubscribe(&f.path).await;
+        }
+        // Le serveur refuse lui-même une boîte qui contient des messages.
+        Remote::Jmap(c) => {
+            let id = f.remote_id.as_deref().ok_or_else(no_hierarchy)?;
+            c.destroy_mailbox(id).await?;
+        }
     }
-    session.delete(&f.path).await?;
-    let _ = session.unsubscribe(&f.path).await;
     // Lignes restées en base (dossier vidé ailleurs depuis la synchro) : parties en cascade, conversations recalculées.
     let threads: HashSet<i64> = sqlx::query_scalar(
         "SELECT DISTINCT thread_id FROM messages WHERE folder_id = ? AND thread_id IS NOT NULL",
@@ -372,9 +467,9 @@ pub async fn delete(pool: &SqlitePool, actions: &Mutex<()>, folder_id: i64) -> R
     }
     check_delete(pool, &f).await?;
     let _guard = actions.lock().await;
-    let mut session = sessions::acquire(pool, &f.account_id).await?;
-    let r = run_delete(&mut session, pool, folder_id, &f).await;
-    session.release();
+    let mut remote = Remote::open(pool, &f.account_id).await?;
+    let r = run_delete(&mut remote, pool, folder_id, &f).await;
+    remote.release();
     r
 }
 
@@ -407,7 +502,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "demande un serveur IMAP : ENVELOPE_TEST_IMAP=hôte:port (scripts/imap-test-server.sh)"]
     async fn dossiers_sur_serveur_reel() {
-        let mut s = imap::test_session().await;
+        let mut r = Remote::Imap(crate::mail::sessions::detached(imap::test_session().await));
         let pool = crate::db::init_memory().await.unwrap();
         let inbox: i64 = {
             sqlx::query("INSERT INTO accounts (id,email,username,imap_host,smtp_host) VALUES ('a','a@x.fr','a','i','s')")
@@ -429,17 +524,18 @@ mod tests {
             let plan = plan_create(&pool, "a", parent, name).await?;
             run_create(s, &pool, plan).await
         };
-        let projets = create(&mut s, None, "Projets").await.unwrap();
-        let annee = create(&mut s, Some(projets), "Été 2026").await.unwrap();
+        let projets = create(r.imap(), None, "Projets").await.unwrap();
+        let annee = create(r.imap(), Some(projets), "Été 2026").await.unwrap();
         assert_eq!(path(annee).await.unwrap(), "Projets/&AMk-t&AOk- 2026");
-        assert!(create(&mut s, None, "Projets").await.is_err()); // déjà là
+        assert!(create(r.imap(), None, "Projets").await.is_err()); // déjà là
 
         let f = folder(&pool, projets).await.unwrap();
         let plan = plan_rename(&pool, &f, "Clients").await.unwrap().unwrap();
-        run_rename(&mut s, &pool, projets, &f, plan).await.unwrap();
+        run_rename(&mut r, &pool, projets, &f, plan).await.unwrap();
         assert_eq!(path(projets).await.unwrap(), "Clients");
         assert_eq!(path(annee).await.unwrap(), "Clients/&AMk-t&AOk- 2026");
-        let on_server: Vec<String> = s
+        let on_server: Vec<String> = r
+            .imap()
             .list(Some(""), Some("*"))
             .await
             .unwrap()
@@ -455,34 +551,37 @@ mod tests {
 
         let parent = folder(&pool, projets).await.unwrap();
         assert!(check_delete(&pool, &parent).await.is_err()); // a un sous-dossier
-        s.append(
-            "Clients/&AMk-t&AOk- 2026",
-            None,
-            None,
-            b"Subject: x\r\n\r\ncorps",
-        )
-        .await
-        .unwrap();
+        r.imap()
+            .append(
+                "Clients/&AMk-t&AOk- 2026",
+                None,
+                None,
+                b"Subject: x\r\n\r\ncorps",
+            )
+            .await
+            .unwrap();
         let child = folder(&pool, annee).await.unwrap();
         check_delete(&pool, &child).await.unwrap();
-        assert!(run_delete(&mut s, &pool, annee, &child).await.is_err()); // pas vide sur le serveur
-        s.select("Clients/&AMk-t&AOk- 2026").await.unwrap();
-        s.store("1:*", "+FLAGS (\\Deleted)")
+        assert!(run_delete(&mut r, &pool, annee, &child).await.is_err()); // pas vide sur le serveur
+        r.imap().select("Clients/&AMk-t&AOk- 2026").await.unwrap();
+        r.imap()
+            .store("1:*", "+FLAGS (\\Deleted)")
             .await
             .unwrap()
             .try_collect::<Vec<_>>()
             .await
             .unwrap();
-        s.expunge()
+        r.imap()
+            .expunge()
             .await
             .unwrap()
             .try_collect::<Vec<_>>()
             .await
             .unwrap();
-        s.select("INBOX").await.unwrap(); // Dovecot refuse de supprimer le dossier sélectionné
-        run_delete(&mut s, &pool, annee, &child).await.unwrap();
+        r.imap().select("INBOX").await.unwrap(); // Dovecot refuse de supprimer le dossier sélectionné
+        run_delete(&mut r, &pool, annee, &child).await.unwrap();
         check_delete(&pool, &parent).await.unwrap();
-        run_delete(&mut s, &pool, projets, &parent).await.unwrap();
+        run_delete(&mut r, &pool, projets, &parent).await.unwrap();
         assert!(folder(&pool, projets).await.is_err());
 
         let inbox = folder(&pool, inbox).await.unwrap();

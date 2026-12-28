@@ -54,11 +54,6 @@ pub enum Next {
     Local,
 }
 
-/// Un refus du serveur (`NO`) est durable ; tout le reste (réseau, TLS, coupure) est passager.
-fn is_refusal(e: &AppError) -> bool {
-    matches!(e, AppError::Imap(async_imap::error::Error::No(_)))
-}
-
 /// Décision après un échec : `attempts` et `refusals` = échecs et refus déjà comptés, `age` = secondes depuis l'envoi.
 pub fn after_failure(refusal: bool, attempts: i64, refusals: i64, age: i64) -> Next {
     if refusals + i64::from(refusal) >= MAX_REFUSALS || age >= MAX_AGE_SECS {
@@ -314,7 +309,7 @@ async fn on_failure(
 ) {
     let (attachments_dir, raw_dir) = dirs;
     let wire = e.to_wire();
-    let next = after_failure(is_refusal(e), p.attempts, p.refusals, now() - p.created_at);
+    let next = after_failure(e.is_refusal(), p.attempts, p.refusals, now() - p.created_at);
     let (delay, refused) = match next {
         Next::Retry { delay, refused } => (delay, refused),
         Next::Local => match save_locally(pool, attachments_dir, raw_dir, acct, p).await {
@@ -583,7 +578,7 @@ mod tests {
         let err = append(&db, &dir, "a", &mut session, &mut sent, &big)
             .await
             .unwrap_err();
-        assert!(is_refusal(&err), "{err:?}");
+        assert!(err.is_refusal(), "{err:?}");
         session.select("Sent").await.unwrap();
         assert_eq!(session.uid_search("ALL").await.unwrap().len(), 1);
 

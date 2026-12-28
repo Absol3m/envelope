@@ -3,9 +3,9 @@
 //! ```text
 //!  account ──▶ secrets (trousseau OS) / oauth (PKCE, refresh)
 //!     │
-//!  imap  (connexion TLS + login/XOAUTH2)      smtp (envoi lettre)
-//!     │
-//!  sync  (1 tâche tokio/compte : LIST, fetch incrémental, IDLE)
+//!  remote (interface commune) ──▶ imap + smtp  |  jmap
+//!     │                            actions, dossiers, brouillons, envoi ; hors ligne : pending
+//!  sync  (1 tâche tokio/compte ; boucle IMAP : LIST, fetch incrémental, IDLE ; boucle JMAP : Email/changes)
 //!     │
 //!  ingest (mail-parser → SQLite, threading, pièces jointes sur disque)
 //!     │
@@ -38,6 +38,7 @@ pub mod export;
 pub mod folders;
 pub mod imap;
 pub mod ingest;
+pub mod jmap;
 #[cfg(test)]
 mod list_contract;
 pub mod local;
@@ -45,8 +46,10 @@ pub mod managesieve;
 pub mod mbox;
 pub mod mime_util;
 pub mod oauth;
+pub mod pending;
 pub mod pins;
 pub mod rawstore;
+pub mod remote;
 pub mod secrets;
 pub mod sentcopy;
 pub mod sessions;

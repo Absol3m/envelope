@@ -239,5 +239,7 @@
       "smash": "Clé d'API et sa région, depuis le tableau de bord développeur de Smash.",
       "filemail": "Clé d'API d'un compte Filemail payant (l'offre gratuite n'a pas d'accès à l'API)."
     }
-  }
+  },
+  "pendingActions_one": "1 action faite hors ligne, transmise au serveur à la prochaine synchronisation",
+  "pendingActions_other": "{{count}} actions faites hors ligne, transmises au serveur à la prochaine synchronisation"
 }

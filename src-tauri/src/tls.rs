@@ -63,3 +63,16 @@ pub fn client_config() -> Result<Arc<ClientConfig>> {
 pub fn http_builder() -> Result<reqwest::ClientBuilder> {
     Ok(reqwest::Client::builder().use_preconfigured_tls(client_config()?.as_ref().clone()))
 }
+
+/// Adresse acceptée pour parler à un service HTTP (dépôt de fichiers, JMAP) : HTTPS, ou HTTP vers la machine locale
+/// seulement (serveur d'essai), sans identifiant dans l'adresse. Vaut pour l'adresse saisie comme pour celles que le
+/// service désigne lui-même (API, téléchargement, partie signée).
+pub fn secure_url(url: &str) -> Option<url::Url> {
+    url::Url::parse(url).ok().filter(|u| {
+        let local = matches!(u.host_str(), Some("localhost" | "127.0.0.1"));
+        u.host_str().is_some()
+            && u.username().is_empty()
+            && u.password().is_none()
+            && (u.scheme() == "https" || (local && u.scheme() == "http"))
+    })
+}

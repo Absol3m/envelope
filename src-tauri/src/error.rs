@@ -99,6 +99,23 @@ struct WireError<'a> {
 }
 
 impl AppError {
+    /// Le serveur n'a rien répondu (réseau coupé, nom introuvable, délai, connexion perdue en route) : l'opération
+    /// peut attendre la reconnexion telle quelle. Une réponse du serveur, même un refus, n'en est pas une.
+    pub fn is_offline(&self) -> bool {
+        use async_imap::error::Error as Imap;
+        match self {
+            AppError::Unreachable(_) => true,
+            AppError::Imap(Imap::Io(_) | Imap::ConnectionLost) => true,
+            AppError::Http(e) => e.is_connect() || e.is_timeout(),
+            _ => false,
+        }
+    }
+
+    /// Refus du serveur (`NO` en IMAP) : durable, mais la session reste utilisable.
+    pub fn is_refusal(&self) -> bool {
+        matches!(self, AppError::Imap(async_imap::error::Error::No(_)))
+    }
+
     /// Code et paramètres : ceux du message, ou le code de la catégorie avec le détail de la bibliothèque.
     fn parts(&self) -> (&'static str, Vec<(&'static str, String)>) {
         let detail = |code: &'static str, d: String| (code, vec![("detail", d)]);

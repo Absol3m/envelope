@@ -194,7 +194,9 @@ async fn script_for(pool: &SqlitePool, account_id: &str) -> Result<Script> {
             .iter()
             .any(|r| r.applies_to(account_id) && r.move_to == Some(m))
         {
-            let path = actions::destination_path(pool, account_id, m.destination()).await?;
+            let path = actions::destination(pool, account_id, m.destination())
+                .await?
+                .map(|p| p.path);
             paths.push((m, path.map(|p| decode_mutf7(&p))));
         }
     }
@@ -208,7 +210,7 @@ async fn script_for(pool: &SqlitePool, account_id: &str) -> Result<Script> {
 
 async fn open(pool: &SqlitePool, account_id: &str) -> Result<Sieve> {
     let acct = account::get(pool, account_id).await?;
-    if !acct.provider.may_offer_sieve() {
+    if !acct.may_offer_sieve() {
         return Err(AppError::Invalid(msg!(
             "sieve.unsupported",
             "this provider doesn't offer server filters (ManageSieve)"

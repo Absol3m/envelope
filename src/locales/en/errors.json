@@ -229,6 +229,27 @@
       "server_url": "Invalid server address (https:// required): {{url}}",
       "login_timeout": "Timed out: sign-in not completed in the browser",
       "smash_region": "Unknown Smash region: {{region}}"
+    },
+    "jmap": {
+      "bad_credentials": "These credentials can't be sent to a JMAP server",
+      "cannot_calculate_changes": "The JMAP server can't list the changes since the last sync",
+      "http": "The JMAP server answered {{status}}",
+      "insecure_url": "The JMAP server gave an address that isn't HTTPS: {{url}}",
+      "mailbox_not_empty": "This folder contains messages: empty it first",
+      "method": "The JMAP server refused the request: {{kind}}",
+      "no_identity": "The JMAP server has no sending identity for {{address}}",
+      "no_mail": "This JMAP server offers no mail account",
+      "no_session_url": "This account has no JMAP address",
+      "no_submission": "This JMAP server doesn't send messages",
+      "refused": "The JMAP server refused the credentials",
+      "refused_change": "The JMAP server refused the change: {{kind}}",
+      "submission_refused": "The JMAP server refused to send the message: {{detail}}",
+      "unexpected": "Unexpected answer from the JMAP server",
+      "unknown_mailbox": "This folder isn't known to the JMAP server",
+      "unreachable": "The JMAP server can't be reached: {{detail}}"
+    },
+    "net": {
+      "unreachable": "The server {{host}} can't be reached: {{detail}}"
     }
   },
   "load": "Couldn't load",

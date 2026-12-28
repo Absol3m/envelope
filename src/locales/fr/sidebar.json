@@ -54,5 +54,8 @@
   "deleteIfEmpty": "Supprimer (si vide)",
   "newFolder": "Nouveau dossier",
   "newFolderIn": "Nouveau dossier dans",
-  "newSubfolder": "Nouveau sous-dossier…"
+  "newSubfolder": "Nouveau sous-dossier…",
+  "actionsPending_one": "1 action hors ligne en attente",
+  "actionsPending_other": "{{count}} actions hors ligne en attente",
+  "actionsPendingHint": "Faites pendant que le serveur était injoignable : elles seront transmises à la prochaine synchronisation"
 }

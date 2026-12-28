@@ -50,6 +50,7 @@ export type { OAuthProviderId } from "./bindings/OAuthProviderId";
 export type { OAuthStatus } from "./bindings/OAuthStatus";
 export type { OutgoingMessage } from "./bindings/OutgoingMessage";
 export type { Provider } from "./bindings/Provider";
+export type { Protocol } from "./bindings/Protocol";
 export type { ReminderKind } from "./bindings/ReminderKind";
 export type { Rule } from "./bindings/Rule";
 export type { SieveState } from "./bindings/SieveState";

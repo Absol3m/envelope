@@ -1,18 +1,20 @@
-//! Actions de l'utilisateur sur une conversation : lu / non lu, suivi, archivage.
+//! Actions de l'utilisateur sur une conversation : lu / non lu, suivi, déplacer, copier, supprimer.
 //!
-//! Ordre : **serveur d'abord, base ensuite**. Si IMAP refuse, la base locale n'a pas bougé et
-//! l'erreur remonte à l'interface (qui annule son affichage optimiste) : aucune divergence à
-//! réconcilier. Une connexion IMAP est ouverte par action ; l'interface masque la latence.
+//! Ordre : **serveur d'abord, base ensuite**. Si le serveur refuse, la base locale n'a pas bougé et l'erreur remonte à
+//! l'interface (qui annule son affichage optimiste) : aucune divergence à réconcilier. Serveur injoignable : l'action
+//! est appliquée en base tout de suite et gardée pour la synchro suivante (`pending`). Le serveur est celui du compte,
+//! IMAP ou JMAP (`remote`).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use envelope_core::role::FolderRole;
-use futures::TryStreamExt;
+use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 use crate::error::{AppError, Result};
-use crate::mail::imap::ImapSession;
-use crate::mail::{account, imap, ingest, sessions};
+use crate::mail::pending::{self, Dest, Op, Step};
+use crate::mail::remote::{Flag, Msg, Place, Remote};
+use crate::mail::{account, ingest};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Action {
@@ -48,7 +50,7 @@ impl Action {
 
 /// Dossier de destination d'un déplacement, désigné par son rôle (les chemins varient selon le
 /// serveur et la langue).
-#[derive(Debug, Clone, Copy, serde::Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum ServerDestination {
@@ -61,7 +63,7 @@ pub enum ServerDestination {
 impl ServerDestination {
     /// Rôles acceptés, par ordre de préférence ; Gmail n'a pas d'archive : « Tous les messages »
     /// en tient lieu.
-    fn roles(self) -> &'static [FolderRole] {
+    pub(crate) fn roles(self) -> &'static [FolderRole] {
         match self {
             Self::Inbox => &[FolderRole::Inbox],
             Self::Archive => &[FolderRole::Archive, FolderRole::All],
@@ -72,7 +74,7 @@ impl ServerDestination {
 
     /// Nom du dossier à créer sur le serveur s'il n'en existe aucun (boîte neuve) ; son rôle est
     /// le premier de `roles()`.
-    fn default_name(self) -> &'static str {
+    pub(crate) fn default_name(self) -> &'static str {
         match self {
             Self::Inbox => "INBOX",
             Self::Archive => "Archive",
@@ -101,15 +103,18 @@ struct Target {
     id: i64,
     account_id: String,
     folder_id: i64,
-    folder_path: String,
+    path: String,
+    folder_remote: Option<String>,
+    uid_validity: Option<i64>,
     uid: i64,
+    remote_id: Option<String>,
 }
 
 /// Messages touchés par l'action (ceux dont l'état est déjà la cible sont ignorés).
 async fn targets(pool: &SqlitePool, thread_id: i64, action: Action) -> Result<Vec<Target>> {
     let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
-        "SELECT m.id, m.account_id, m.folder_id, f.path AS folder_path, m.uid \
-         FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.",
+        "SELECT m.id, m.account_id, m.folder_id, f.path, f.remote_id AS folder_remote, f.uid_validity, m.uid, \
+         m.remote_id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.",
     );
     qb.push(server_row!());
     qb.push(" AND m.thread_id = ").push_bind(thread_id);
@@ -143,8 +148,8 @@ async fn has_provisional(pool: &SqlitePool, thread_id: i64) -> Result<bool> {
     .await?)
 }
 
-/// Applique l'action sur le serveur puis en base ; retourne les comptes touchés (la conversation,
-/// elle, peut avoir disparu de la base si elle est devenue vide).
+/// Applique l'action sur le serveur (ou la garde pour la reconnexion) puis en base ; retourne les comptes touchés (la
+/// conversation, elle, peut avoir disparu de la base si elle est devenue vide).
 pub async fn apply(pool: &SqlitePool, thread_id: i64, action: Action) -> Result<Vec<String>> {
     let targets = targets(pool, thread_id, action).await?;
     if targets.is_empty() {
@@ -166,76 +171,89 @@ pub async fn apply(pool: &SqlitePool, thread_id: i64, action: Action) -> Result<
         }
         return Ok(Vec::new());
     }
-    // Une connexion par compte, un SELECT par dossier.
-    let mut by_account: BTreeMap<&str, BTreeMap<&str, Vec<i64>>> = BTreeMap::new();
+    // Une étape par dossier, une connexion par compte.
+    let mut groups: BTreeMap<(&str, i64), Vec<&Target>> = BTreeMap::new();
     for t in &targets {
-        by_account
-            .entry(&t.account_id)
+        groups
+            .entry((&t.account_id, t.folder_id))
             .or_default()
-            .entry(&t.folder_path)
-            .or_default()
-            .push(t.uid);
+            .push(t);
     }
-    let accounts: Vec<String> = by_account.keys().map(|a| a.to_string()).collect();
-    for (account_id, folders) in by_account {
+    let mut by_account: BTreeMap<&str, Vec<Step>> = BTreeMap::new();
+    for ((account_id, _), group) in groups {
         if account_id == account::LOCAL_ID {
             continue; // dossiers locaux : pas de serveur, la base suffit
         }
-        let mut session = sessions::acquire(pool, account_id).await?;
-        for (path, uids) in folders {
-            let set = uids
-                .iter()
-                .map(i64::to_string)
-                .collect::<Vec<_>>()
-                .join(",");
-            propagate(&mut session, pool, account_id, path, &set, action).await?;
-        }
-        session.release();
+        let step = plan(pool, account_id, &group, action).await?;
+        by_account.entry(account_id).or_default().push(step);
+    }
+    for (account_id, steps) in &by_account {
+        pending::run_or_queue(pool, account_id, steps).await?;
     }
     apply_local(pool, thread_id, &targets, action).await?;
-    Ok(accounts)
+    let accounts: BTreeSet<String> = targets.into_iter().map(|t| t.account_id).collect();
+    Ok(accounts.into_iter().collect())
 }
 
-async fn propagate(
-    session: &mut ImapSession,
+/// Ce que l'action demande au serveur pour les messages d'un dossier (`group`, non vide, tous du même dossier).
+async fn plan(
     pool: &SqlitePool,
     account_id: &str,
-    path: &str,
-    uids: &str,
+    group: &[&Target],
     action: Action,
-) -> Result<()> {
-    session.select(path).await?;
-    match action {
-        Action::SetRead(on) => store_flag(session, uids, "\\Seen", on).await?,
-        Action::SetStarred(on) => store_flag(session, uids, "\\Flagged", on).await?,
-        Action::Delete { .. } => {
-            store_flag(session, uids, "\\Deleted", true).await?;
-            expunge(session, uids).await?;
-        }
+) -> Result<Step> {
+    let first = group[0];
+    let at = Place {
+        path: first.path.clone(),
+        remote_id: first.folder_remote.clone(),
+    };
+    let op = match action {
+        Action::SetRead(on) => Op::Flag {
+            flag: Flag::Seen,
+            on,
+        },
+        Action::SetStarred(on) => Op::Flag {
+            flag: Flag::Flagged,
+            on,
+        },
+        Action::Delete { .. } => Op::Destroy,
         Action::Move { to, .. } => {
-            let dest = match to {
-                MoveTarget::Role(to) => match destination_path(pool, account_id, to).await? {
-                    Some(path) => path,
-                    None => imap::find_or_create(session, to.roles()[0], to.default_name()).await?,
-                },
-                MoveTarget::Folder(id) => folder_path(pool, account_id, id).await?,
+            let to = match to {
+                MoveTarget::Folder(id) => Dest::Place(folder_place(pool, account_id, id).await?),
+                // Rôle encore inconnu de la synchro : trouvé (ou créé) sur le serveur au moment de l'exécution.
+                MoveTarget::Role(role) => destination(pool, account_id, role)
+                    .await?
+                    .map_or(Dest::Role(role), Dest::Place),
             };
-            ensure_elsewhere(&dest, path)?;
-            move_to(session, uids, &dest).await?;
+            if let Dest::Place(p) = &to {
+                ensure_elsewhere(p, &at)?;
+            }
+            Op::Move { to }
         }
         Action::Copy { to, .. } => {
-            let dest = folder_path(pool, account_id, to).await?;
-            ensure_elsewhere(&dest, path)?;
-            session.uid_copy(uids, &dest).await?;
+            let to = folder_place(pool, account_id, to).await?;
+            ensure_elsewhere(&to, &at)?;
+            Op::Copy { to }
         }
-    }
-    Ok(())
+    };
+    Ok(Step {
+        at,
+        msgs: group
+            .iter()
+            .map(|t| Msg {
+                uid: t.uid,
+                remote_id: t.remote_id.clone(),
+            })
+            .collect(),
+        op,
+        uid_validity: first.uid_validity,
+    })
 }
 
 /// Gmail : « Archives » est « Tous les messages » ; déplacer un message vers son propre dossier le copierait puis
 /// l'effacerait, l'y copier n'aurait pas de sens.
-fn ensure_elsewhere(dest: &str, path: &str) -> Result<()> {
-    if dest == path {
+pub(crate) fn ensure_elsewhere(dest: &Place, at: &Place) -> Result<()> {
+    if dest.path == at.path {
         return Err(AppError::Invalid(msg!(
             "actions.already_in_folder",
             "the conversation is already in this folder"
@@ -244,78 +262,30 @@ fn ensure_elsewhere(dest: &str, path: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn store_flag(
-    session: &mut ImapSession,
-    uids: &str,
-    flag: &str,
-    on: bool,
-) -> Result<()> {
-    let op = if on { "+FLAGS.SILENT" } else { "-FLAGS.SILENT" };
-    session
-        .uid_store(uids, format!("{op} ({flag})"))
-        .await?
-        .try_collect::<Vec<_>>()
-        .await?;
-    Ok(())
-}
-
-/// `UID MOVE` (RFC 6851) si le serveur le supporte, sinon COPY + \Deleted + EXPUNGE.
-async fn move_to(session: &mut ImapSession, uids: &str, dest: &str) -> Result<()> {
-    if session.capabilities().await?.has_str("MOVE") {
-        session.uid_mv(uids, dest).await?;
-    } else {
-        session.uid_copy(uids, dest).await?;
-        store_flag(session, uids, "\\Deleted", true).await?;
-        expunge(session, uids).await?;
-    }
-    Ok(())
-}
-
-/// Supprime définitivement ces messages du dossier `path` (`\Deleted` puis EXPUNGE ciblé).
-pub(crate) async fn delete_on_server(
-    session: &mut ImapSession,
-    path: &str,
-    uids: &[i64],
-) -> Result<()> {
-    session.select(path).await?;
-    let set = imap::uid_set(uids);
-    store_flag(session, &set, "\\Deleted", true).await?;
-    expunge(session, &set).await
-}
-
-/// Efface les messages marqués `\Deleted` de cet ensemble d'UID.
-pub(crate) async fn expunge(session: &mut ImapSession, uids: &str) -> Result<()> {
-    session
-        .uid_expunge(uids)
-        .await?
-        .try_collect::<Vec<_>>()
-        .await?;
-    Ok(())
-}
-
-/// Chemin du dossier de destination connu de la synchro, s'il y en a un.
-pub(crate) async fn destination_path(
+/// Dossier de destination connu de la synchro, s'il y en a un.
+pub(crate) async fn destination(
     pool: &SqlitePool,
     account_id: &str,
     to: ServerDestination,
-) -> Result<Option<String>> {
+) -> Result<Option<Place>> {
     for role in to.roles() {
-        let path = sqlx::query_scalar("SELECT path FROM folders WHERE account_id = ? AND role = ?")
-            .bind(account_id)
-            .bind(role)
-            .fetch_optional(pool)
-            .await?;
-        if let Some(path) = path {
-            return Ok(Some(path));
+        let place =
+            sqlx::query_as("SELECT path, remote_id FROM folders WHERE account_id = ? AND role = ?")
+                .bind(account_id)
+                .bind(role)
+                .fetch_optional(pool)
+                .await?;
+        if place.is_some() {
+            return Ok(place);
         }
     }
     Ok(None)
 }
 
-/// Chemin d'un dossier choisi par l'utilisateur ; il doit être du même compte que les messages (IMAP ne déplace pas
-/// d'un compte à l'autre) et ne pas être un dossier local.
-async fn folder_path(pool: &SqlitePool, account_id: &str, folder_id: i64) -> Result<String> {
-    sqlx::query_scalar("SELECT path FROM folders WHERE id = ? AND account_id = ?")
+/// Dossier choisi par l'utilisateur ; il doit être du même compte que les messages (un serveur ne déplace pas d'un
+/// compte à l'autre) et ne pas être un dossier local.
+async fn folder_place(pool: &SqlitePool, account_id: &str, folder_id: i64) -> Result<Place> {
+    sqlx::query_as("SELECT path, remote_id FROM folders WHERE id = ? AND account_id = ?")
         .bind(folder_id)
         .bind(account_id)
         .fetch_optional(pool)
@@ -365,8 +335,8 @@ async fn apply_local(
 
 /// Vide la corbeille ou le spam d'un compte : serveur d'abord, base ensuite.
 pub async fn empty_folder(pool: &SqlitePool, folder_id: i64) -> Result<()> {
-    let (account_id, path, role): (String, String, Option<FolderRole>) =
-        sqlx::query_as("SELECT account_id, path, role FROM folders WHERE id = ?")
+    let (account_id, path, remote_id, role): (String, String, Option<String>, Option<FolderRole>) =
+        sqlx::query_as("SELECT account_id, path, remote_id, role FROM folders WHERE id = ?")
             .bind(folder_id)
             .fetch_optional(pool)
             .await?
@@ -390,13 +360,9 @@ pub async fn empty_folder(pool: &SqlitePool, folder_id: i64) -> Result<()> {
     .fetch_all(pool)
     .await?;
 
-    let mut session = sessions::acquire(pool, &account_id).await?;
-    let status = session.select(&path).await?;
-    if status.exists > 0 {
-        store_flag(&mut session, "1:*", "\\Deleted", true).await?;
-        expunge(&mut session, "1:*").await?;
-    }
-    session.release();
+    let mut remote = Remote::open(pool, &account_id).await?;
+    remote.empty(&Place { path, remote_id }).await?;
+    remote.release();
 
     sqlx::query("DELETE FROM messages WHERE folder_id = ?")
         .bind(folder_id)
@@ -410,6 +376,7 @@ pub async fn empty_folder(pool: &SqlitePool, folder_id: i64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mail::{imap, sessions};
 
     /// 1 conversation de 2 messages dans INBOX (1 non lu) ; retourne (pool, folder_id).
     async fn setup() -> (SqlitePool, i64) {
@@ -565,12 +532,25 @@ mod tests {
         ] {
             sqlx::query(sql).execute(&pool).await.unwrap();
         }
-        assert_eq!(folder_path(&pool, "a", 2).await.unwrap(), "Projets/2026");
+        assert_eq!(
+            folder_place(&pool, "a", 2).await.unwrap().path,
+            "Projets/2026"
+        );
         for id in [3, 99] {
             assert!(
-                matches!(folder_path(&pool, "a", id).await, Err(AppError::Invalid(m)) if m.code == "actions.folder_other_account")
+                matches!(folder_place(&pool, "a", id).await, Err(AppError::Invalid(m)) if m.code == "actions.folder_other_account")
             );
         }
+    }
+
+    /// Étape de l'action pour la conversation 1 (dans INBOX), exécutée sur `remote`.
+    async fn run_on(remote: &mut Remote, pool: &SqlitePool, action: Action) -> Result<()> {
+        let t = targets(pool, 1, action).await?;
+        let group: Vec<&Target> = t.iter().collect();
+        plan(pool, "a", &group, action)
+            .await?
+            .run(remote, pool, "a")
+            .await
     }
 
     /// Dialogue IMAP réel (Dovecot) : déplacement vers un dossier personnel imbriqué, choisi par son identifiant.
@@ -579,7 +559,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "demande un serveur IMAP : ENVELOPE_TEST_IMAP=hôte:port (scripts/imap-test-server.sh)"]
     async fn deplacement_vers_un_dossier_choisi_sur_serveur_reel() {
-        let mut session = imap::test_session().await;
+        let mut remote = Remote::Imap(sessions::detached(imap::test_session().await));
         let (pool, inbox) = setup().await;
         sqlx::query(
             "INSERT INTO folders (id,account_id,path,name) VALUES (2,'a','Projets/2026','2026')",
@@ -587,6 +567,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        let session = remote.imap();
         session.create("Projets/2026").await.unwrap();
         session
             .append(
@@ -601,9 +582,8 @@ mod tests {
             folder_id: inbox,
             to: MoveTarget::Folder(2),
         };
-        propagate(&mut session, &pool, "a", "INBOX", "1", to)
-            .await
-            .unwrap();
+        run_on(&mut remote, &pool, to).await.unwrap();
+        let session = remote.imap();
         assert_eq!(session.select("INBOX").await.unwrap().exists, 0);
         assert_eq!(session.select("Projets/2026").await.unwrap().exists, 1);
     }
@@ -612,7 +592,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "demande un serveur IMAP : ENVELOPE_TEST_IMAP=hôte:port (scripts/imap-test-server.sh)"]
     async fn copie_vers_un_dossier_sur_serveur_reel() {
-        let mut session = imap::test_session().await;
+        let mut remote = Remote::Imap(sessions::detached(imap::test_session().await));
         let (pool, inbox) = setup().await;
         sqlx::query(
             "INSERT INTO folders (id,account_id,path,name) VALUES (2,'a','Factures','Factures')",
@@ -620,6 +600,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        let session = remote.imap();
         session.create("Factures").await.unwrap();
         session
             .append(
@@ -634,18 +615,15 @@ mod tests {
             folder_id: inbox,
             to: 2,
         };
-        propagate(&mut session, &pool, "a", "INBOX", "1", copy)
-            .await
-            .unwrap();
-        assert_eq!(session.select("INBOX").await.unwrap().exists, 1);
-        assert_eq!(session.select("Factures").await.unwrap().exists, 1);
+        run_on(&mut remote, &pool, copy).await.unwrap();
         let same = Action::Copy {
             folder_id: inbox,
             to: inbox,
         };
-        assert!(propagate(&mut session, &pool, "a", "INBOX", "1", same)
-            .await
-            .is_err()); // déjà dans ce dossier
+        assert!(run_on(&mut remote, &pool, same).await.is_err()); // déjà dans ce dossier
+        let session = remote.imap();
+        assert_eq!(session.select("INBOX").await.unwrap().exists, 1);
+        assert_eq!(session.select("Factures").await.unwrap().exists, 1);
     }
 
     /// Une copie ne retire rien de la base : les messages d'origine restent, la copie viendra de la synchro.
@@ -670,37 +648,37 @@ mod tests {
     async fn destination_is_found_by_role() {
         use ServerDestination::*;
         let (pool, _) = setup().await;
-        assert!(destination_path(&pool, "a", Archive)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(destination(&pool, "a", Archive).await.unwrap().is_none());
         sqlx::query("INSERT INTO folders (account_id,path,name,role) VALUES ('a','[Gmail]/All Mail','All Mail','all')").execute(&pool).await.unwrap();
         assert_eq!(
-            destination_path(&pool, "a", Archive)
+            destination(&pool, "a", Archive)
                 .await
                 .unwrap()
+                .map(|p| p.path)
                 .as_deref(),
             Some("[Gmail]/All Mail")
         );
         sqlx::query("INSERT INTO folders (account_id,path,name,role) VALUES ('a','Archive','Archive','archive')").execute(&pool).await.unwrap();
         assert_eq!(
-            destination_path(&pool, "a", Archive)
+            destination(&pool, "a", Archive)
                 .await
                 .unwrap()
+                .map(|p| p.path)
                 .as_deref(),
             Some("Archive"),
             "le dossier d'archive prime sur « Tous les messages »"
         );
-        assert!(destination_path(&pool, "a", Trash).await.unwrap().is_none());
+        assert!(destination(&pool, "a", Trash).await.unwrap().is_none());
         sqlx::query("INSERT INTO folders (account_id,path,name,role) VALUES ('a','Corbeille','Corbeille','trash')").execute(&pool).await.unwrap();
         assert_eq!(
-            destination_path(&pool, "a", Trash)
+            destination(&pool, "a", Trash)
                 .await
                 .unwrap()
+                .map(|p| p.path)
                 .as_deref(),
             Some("Corbeille")
         );
-        assert!(destination_path(&pool, "a", Junk).await.unwrap().is_none());
+        assert!(destination(&pool, "a", Junk).await.unwrap().is_none());
     }
 
     #[tokio::test]

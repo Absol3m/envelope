@@ -3,7 +3,7 @@
 //! Les secrets (mot de passe ou jetons OAuth2) vivent dans le trousseau de l'OS,
 //! sous le service `dev.envelope.app`, clés `<account_id>:password` / `<account_id>:oauth`.
 
-use envelope_core::kinds::{AuthKind, Provider, SyncStatus};
+use envelope_core::kinds::{AuthKind, Protocol, Provider, SyncStatus};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use ts_rs::TS;
@@ -11,7 +11,7 @@ use ts_rs::TS;
 use crate::error::{AppError, Result};
 use crate::mail::oauth::{self, OAuthProvider};
 use crate::mail::secrets::{self, Secret};
-use crate::mail::{imap, sessions, smtp};
+use crate::mail::{remote, sessions};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, TS)]
 #[ts(export)]
@@ -64,6 +64,13 @@ pub struct Account {
     pub display_name: Option<String>,
     pub provider: Provider,
     pub auth_kind: AuthKind,
+    /// IMAP/SMTP, ou JMAP (les champs `imap_*` et `smtp_*` n'y servent pas : voir `jmap_url`).
+    pub protocol: Protocol,
+    /// Ressource de session JMAP (`https://…/.well-known/jmap`), pour un compte JMAP.
+    pub jmap_url: Option<String>,
+    /// Le secret JMAP est un jeton d'API (`Authorization: Bearer`), pas un mot de passe (`Basic`).
+    #[serde(skip)]
+    pub jmap_bearer: bool,
     pub username: String,
     pub imap_host: String,
     pub imap_port: i64,
@@ -83,6 +90,9 @@ pub struct Account {
     /// Dernière erreur d'une copie en attente (codée, voir `AppError::to_wire`).
     #[sqlx(skip)]
     pub pending_copy_error: Option<String>,
+    /// Actions faites hors ligne, pas encore rejouées sur le serveur (file `pending_actions`), rempli par `list`.
+    #[sqlx(skip)]
+    pub pending_actions: i64,
     /// Alias d'envoi (table `identities`), remplis par `list` et `get`.
     #[sqlx(skip)]
     pub identities: Vec<Identity>,
@@ -91,7 +101,13 @@ pub struct Account {
 impl Account {
     /// Le serveur range lui-même un message envoyé dans « Envoyés » (Gmail) : y déposer une copie ferait un doublon.
     pub fn server_files_sent(&self) -> bool {
-        self.provider.files_sent_itself()
+        // JMAP : l'envoi (`EmailSubmission`) range lui-même le message dans « Envoyés ».
+        self.protocol == Protocol::Jmap || self.provider.files_sent_itself()
+    }
+
+    /// Filtres du serveur par ManageSieve possibles (JMAP : `SieveScript/*`, RFC 9661, pas encore pris en charge).
+    pub fn may_offer_sieve(&self) -> bool {
+        self.protocol == Protocol::Imap && self.provider.may_offer_sieve()
     }
 
     /// Faut-il déposer nous-mêmes une copie de chaque message envoyé : voulu par l'utilisateur, et le serveur ne le fait pas.
@@ -112,6 +128,9 @@ impl Account {
             display_name: Some("Moi".into()),
             provider: Provider::Generic,
             auth_kind: AuthKind::Password,
+            protocol: Protocol::Imap,
+            jmap_url: None,
+            jmap_bearer: false,
             username: "me".into(),
             imap_host: "i".into(),
             imap_port: 993,
@@ -126,12 +145,14 @@ impl Account {
             copy_sent: true,
             pending_copies: 0,
             pending_copy_error: None,
+            pending_actions: 0,
             identities: vec![],
         }
     }
 }
 
-pub const ACCOUNT_COLUMNS: &str = "id, email, display_name, provider, auth_kind, username, \
+pub const ACCOUNT_COLUMNS: &str =
+    "id, email, display_name, provider, auth_kind, protocol, jmap_url, jmap_bearer, username, \
     imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, \
     last_sync_at, sync_status, sync_error, signature, copy_sent";
 
@@ -160,6 +181,10 @@ pub struct NewAccount {
     pub password: String,
     pub imap: Option<ServerConfig>,
     pub smtp: Option<ServerConfig>,
+    /// JMAP plutôt qu'IMAP/SMTP ; `imap` et `smtp` sont alors ignorés.
+    pub protocol: Option<Protocol>,
+    /// Ressource de session JMAP ; à défaut, déduite de l'adresse (`jmap::session_url`).
+    pub jmap_url: Option<String>,
 }
 
 // Jamais de mot de passe dans un journal ou un message d'erreur : `Debug` est écrit à la main.
@@ -332,14 +357,22 @@ pub struct NewAccountRow<'a> {
     pub username: &'a str,
     pub imap: &'a ServerConfig,
     pub smtp: &'a ServerConfig,
+    pub jmap: Option<JmapEndpoint<'a>>,
+}
+
+/// Point d'accès d'un compte JMAP : ressource de session et forme du secret (`Bearer` : jeton d'API).
+#[derive(Clone, Copy)]
+pub struct JmapEndpoint<'a> {
+    pub url: &'a str,
+    pub bearer: bool,
 }
 
 pub async fn insert(pool: &SqlitePool, r: &NewAccountRow<'_>) -> Result<()> {
     let (imap, smtp) = (r.imap, r.smtp);
     sqlx::query(
         "INSERT INTO accounts (id, email, display_name, provider, auth_kind, username, \
-         imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security) \
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+         imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, protocol, jmap_url, jmap_bearer) \
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     )
     .bind(r.id)
     .bind(r.email)
@@ -353,6 +386,9 @@ pub async fn insert(pool: &SqlitePool, r: &NewAccountRow<'_>) -> Result<()> {
     .bind(&smtp.host)
     .bind(smtp.port as i64)
     .bind(smtp.security)
+    .bind(if r.jmap.is_some() { Protocol::Jmap } else { Protocol::Imap })
+    .bind(r.jmap.map(|j| j.url))
+    .bind(r.jmap.is_some_and(|j| j.bearer))
     .execute(pool)
     .await?;
     Ok(())
@@ -386,6 +422,7 @@ pub struct NewAccountSpec<'a> {
     pub username: &'a str,
     pub imap: &'a ServerConfig,
     pub smtp: &'a ServerConfig,
+    pub jmap: Option<JmapEndpoint<'a>>,
     /// Mot de passe ou jetons OAuth2 ; le mode d'authentification en découle.
     pub secret: Secret,
 }
@@ -417,19 +454,14 @@ pub async fn create(pool: &SqlitePool, spec: NewAccountSpec<'_>) -> Result<Accou
             username: spec.username,
             imap: spec.imap,
             smtp: spec.smtp,
+            jmap: spec.jmap,
         },
     )
     .await?;
     let verified = async {
         secrets::store(&id, spec.secret).await?;
         let acct = get(pool, &id).await?;
-        // Les deux serveurs sont indépendants : essais en parallèle.
-        let imap_check = async {
-            let mut session = imap::connect(&acct, &cred).await?; // hôte, TLS, authentification
-            let _ = session.logout().await;
-            Ok::<_, AppError>(())
-        };
-        tokio::try_join!(imap_check, smtp::test(&acct, &cred))?;
+        remote::test(&acct, &cred).await?; // hôte, TLS, authentification (IMAP et SMTP, ou JMAP)
         Ok::<_, AppError>(acct)
     }
     .await;
@@ -437,6 +469,46 @@ pub async fn create(pool: &SqlitePool, spec: NewAccountSpec<'_>) -> Result<Accou
         let _ = remove(pool, &id).await; // l'erreur d'origine prime sur celle du nettoyage
     }
     verified
+}
+
+/// Crée un compte JMAP (`create`) : le secret est d'abord présenté avec l'identifiant (`Basic`), puis, si le serveur le
+/// refuse, comme jeton d'API (`Bearer`, Fastmail). Les colonnes `imap_*`/`smtp_*` portent l'hôte de la session (affichage).
+pub async fn create_jmap(
+    pool: &SqlitePool,
+    email: &str,
+    display_name: Option<&str>,
+    username: &str,
+    password: String,
+    session: &url::Url,
+) -> Result<Account> {
+    let url = session.as_str();
+    let server = ServerConfig {
+        host: session.host_str().unwrap_or_default().to_string(),
+        port: session.port_or_known_default().unwrap_or(443),
+        security: Security::Tls,
+    };
+    let attempt = |bearer| {
+        create(
+            pool,
+            NewAccountSpec {
+                email,
+                display_name,
+                provider: Provider::Generic,
+                username,
+                imap: &server,
+                smtp: &server,
+                jmap: Some(JmapEndpoint { url, bearer }),
+                secret: Secret::Password(password.clone()),
+            },
+        )
+    };
+    match attempt(false).await {
+        Err(AppError::Auth(first)) => attempt(true).await.map_err(|e| match e {
+            AppError::Auth(_) => AppError::Auth(first),
+            other => other,
+        }),
+        done => done,
+    }
 }
 
 /// Identifiant du compte spécial « Sur cet ordinateur » (dossiers locaux, sans serveur).
@@ -472,6 +544,15 @@ pub async fn list(pool: &SqlitePool) -> Result<Vec<Account>> {
         if let Some(a) = accounts.iter_mut().find(|a| a.id == account_id) {
             a.pending_copies = count;
             a.pending_copy_error = error;
+        }
+    }
+    let queued: Vec<(String, i64)> =
+        sqlx::query_as("SELECT account_id, COUNT(*) FROM pending_actions GROUP BY account_id")
+            .fetch_all(pool)
+            .await?;
+    for (account_id, count) in queued {
+        if let Some(a) = accounts.iter_mut().find(|a| a.id == account_id) {
+            a.pending_actions = count;
         }
     }
     Ok(accounts)
@@ -692,6 +773,7 @@ mod tests {
                 username: "me@gmail.com",
                 imap: &imap,
                 smtp: &smtp,
+                jmap: None,
             },
         )
         .await
@@ -790,6 +872,7 @@ mod tests {
                 username: "me",
                 imap: &server,
                 smtp: &server,
+                jmap: None,
                 secret,
             };
             assert!(create(&pool, spec).await.is_err());

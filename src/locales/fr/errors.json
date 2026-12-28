@@ -229,6 +229,27 @@
       "server_url": "Adresse de serveur invalide (https:// obligatoire) : {{url}}",
       "login_timeout": "Délai dépassé : connexion non terminée dans le navigateur",
       "smash_region": "Région Smash inconnue : {{region}}"
+    },
+    "jmap": {
+      "bad_credentials": "Ces identifiants ne peuvent pas être présentés à un serveur JMAP",
+      "cannot_calculate_changes": "Le serveur JMAP ne sait pas lister les changements depuis la dernière synchronisation",
+      "http": "Le serveur JMAP a répondu {{status}}",
+      "insecure_url": "Le serveur JMAP a donné une adresse qui n'est pas en HTTPS : {{url}}",
+      "mailbox_not_empty": "Ce dossier contient des messages : videz-le d'abord",
+      "method": "Le serveur JMAP a refusé la demande : {{kind}}",
+      "no_identity": "Le serveur JMAP n'a pas d'identité d'envoi pour {{address}}",
+      "no_mail": "Ce serveur JMAP ne propose aucun compte de messagerie",
+      "no_session_url": "Ce compte n'a pas d'adresse JMAP",
+      "no_submission": "Ce serveur JMAP n'envoie pas de messages",
+      "refused": "Le serveur JMAP a refusé les identifiants",
+      "refused_change": "Le serveur JMAP a refusé la modification : {{kind}}",
+      "submission_refused": "Le serveur JMAP a refusé d'envoyer le message : {{detail}}",
+      "unexpected": "Réponse inattendue du serveur JMAP",
+      "unknown_mailbox": "Ce dossier est inconnu du serveur JMAP",
+      "unreachable": "Le serveur JMAP est injoignable : {{detail}}"
+    },
+    "net": {
+      "unreachable": "Le serveur {{host}} est injoignable : {{detail}}"
     }
   },
   "load": "Chargement impossible",

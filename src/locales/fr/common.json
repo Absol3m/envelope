@@ -20,5 +20,6 @@
   },
   "close": "Fermer",
   "loading": "Chargement",
-  "cancel": "Annuler"
+  "cancel": "Annuler",
+  "actionDropped": "Une action faite hors ligne a été refusée par le serveur et abandonnée — {{error}}"
 }

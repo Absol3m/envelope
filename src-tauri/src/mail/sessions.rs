@@ -196,9 +196,21 @@ async fn reuse(account: &Account) -> Option<Lease> {
     }
 }
 
+/// Session ouverte à part (essais sur un vrai serveur), présentée comme un bail : jamais remise en réserve.
+#[cfg(test)]
+pub(crate) fn detached(session: ImapSession) -> Lease {
+    Lease {
+        account_id: String::new(),
+        fingerprint: String::new(),
+        epoch: u64::MAX, // jamais l'époque courante : `release` la ferme
+        session: Some(session),
+    }
+}
+
 /// Ferme la session gardée du compte : ses secrets ont changé ou ont été supprimés. Les baux en cours
 /// ne la remettront pas en réserve.
 pub fn forget(account_id: &str) {
+    crate::mail::jmap::Client::forget(account_id); // compte JMAP : sa ressource de session gardée aussi
     EPOCH.fetch_add(1, Ordering::SeqCst);
     if let Some(idle) = slots().remove(account_id) {
         close(idle.into_session());

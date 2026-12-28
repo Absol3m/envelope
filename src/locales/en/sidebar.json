@@ -54,5 +54,8 @@
   "deleteIfEmpty": "Delete (if empty)",
   "newFolder": "New folder",
   "newFolderIn": "New folder in",
-  "newSubfolder": "New subfolder…"
+  "newSubfolder": "New subfolder…",
+  "actionsPending_one": "1 offline action pending",
+  "actionsPending_other": "{{count}} offline actions pending",
+  "actionsPendingHint": "Made while the server was unreachable: they will be sent at the next sync"
 }

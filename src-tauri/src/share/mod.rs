@@ -284,13 +284,7 @@ pub async fn set_expiry(db: &SqlitePool, id: &str, days: i64) -> Result<()> {
 /// (serveur d'essai). S'applique à l'adresse saisie (Nextcloud) comme à celles que le service désigne
 /// lui-même (serveur de fichiers, session de dépôt, partie signée).
 pub fn checked_url(kind: Kind, url: &str) -> Result<Url> {
-    let parsed = Url::parse(url).ok().filter(|u| {
-        let local = matches!(u.host_str(), Some("localhost" | "127.0.0.1"));
-        u.host_str().is_some()
-            && u.username().is_empty()
-            && (u.scheme() == "https" || (local && u.scheme() == "http"))
-    });
-    parsed.ok_or_else(|| unexpected(kind))
+    crate::tls::secure_url(url).ok_or_else(|| unexpected(kind))
 }
 
 /// `base` + segments, chacun encodé (un nom de fichier ne peut pas sortir de son dossier).

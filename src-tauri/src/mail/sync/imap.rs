@@ -1,202 +1,40 @@
-//! Daemon de synchronisation : une tâche tokio par compte.
+//! Synchronisation IMAP d'un compte.
 //!
 //! Cycle : connexion → LIST des dossiers → passe complète (tous les dossiers) → IDLE sur INBOX.
 //! À chaque réveil (nouveau message, timeout 10 min, ou `trigger`) on resynchronise INBOX ;
 //! une passe complète est refaite si la dernière date de > 10 min ou sur demande manuelle.
-//! En cas d'erreur : reconnexion avec backoff exponentiel (5 s → 5 min).
 //!
 //! Par dossier : UIDVALIDITY (purge si changé) ; réconciliation flags/suppressions sur la fenêtre
 //! locale ; fetch incrémental des UID > max local (fenêtre initiale : 200 derniers messages).
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_imap::extensions::idle::IdleResponse;
 use async_imap::types::{Fetch, Flag, NameAttribute};
 use envelope_core::kinds::SyncStatus;
 use envelope_core::role::FolderRole;
-use futures::{FutureExt, TryStreamExt};
-use serde::Serialize;
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
-use tauri::async_runtime::JoinHandle;
-use tauri::{AppHandle, Emitter, Manager};
+use futures::TryStreamExt;
+use sqlx::{QueryBuilder, Sqlite};
 use tokio::sync::Notify;
 
-use crate::error::{AppError, Result};
+use super::{
+    store_incoming, synced_folders, upsert_folder, Ctx, FolderRec, FreshMail, Incoming, Stored,
+    BACKFILL_BATCH, BACKFILL_BUDGET, FULL_SYNC_EVERY, INITIAL_WINDOW, OVERSIZE_BYTES,
+};
+use crate::error::Result;
+use crate::mail::account::Account;
 use crate::mail::imap::{self, ImapSession};
-use crate::mail::{account, ingest, rawstore, sentcopy, sessions};
+use crate::mail::{account, ingest, rawstore, sentcopy};
 
-const INITIAL_WINDOW: i64 = 200;
-/// Au-delà, un message n'est pas téléchargé à la synchro : on garde l'en-tête et le contenu vient à la demande
-/// (`download_message`). Évite de charger un message de plusieurs centaines de Mio en mémoire à chaque synchro.
-pub const OVERSIZE_BYTES: u32 = 50 * 1024 * 1024;
 const FETCH_FULL: &str = "(UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK[])";
 const FETCH_HEADER: &str = "(UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER])";
-/// Lot de l'historique rapatrié (messages par requête IMAP) et durée maximale d'une série de lots
-/// avant de rendre la main à la synchro courante (nouveaux messages, demandes manuelles).
-const BACKFILL_BATCH: i64 = 100;
-const BACKFILL_BUDGET: Duration = Duration::from_secs(15);
 /// Hors passe complète, nombre de messages récents par dossier dont on réaligne les drapeaux.
 const RECONCILE_RECENT: i64 = 2000;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-const FULL_SYNC_EVERY: Duration = Duration::from_secs(10 * 60);
-const MIN_BACKOFF_SECS: u64 = 5;
-const MAX_BACKOFF_SECS: u64 = 300;
 
-#[derive(Clone)]
-struct Ctx {
-    pool: SqlitePool,
-    app: AppHandle,
-    attachments_dir: PathBuf,
-    raw_dir: PathBuf,
-    account_id: String,
-    notify: Arc<Notify>,
-}
-
-struct Task {
-    join: JoinHandle<()>,
-    notify: Arc<Notify>,
-}
-
-pub struct SyncManager {
-    pool: SqlitePool,
-    app: AppHandle,
-    attachments_dir: PathBuf,
-    raw_dir: PathBuf,
-    tasks: Mutex<HashMap<String, Task>>,
-}
-
-#[derive(Serialize, Clone, ts_rs::TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-struct SyncedPayload {
-    account_id: String,
-    new_messages: usize,
-    /// Nouveaux messages non lus de la boîte de réception (de quoi notifier), plafonnés.
-    fresh: Vec<FreshMail>,
-    /// Nombre total de ces messages (au-delà du plafond de `fresh`).
-    fresh_total: usize,
-}
-
-/// Aperçu d'un nouveau message pour la notification. Contenu de l'expéditeur : non fiable, affiché en texte brut.
-#[derive(Serialize, Clone, ts_rs::TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-struct FreshMail {
-    from: String,
-    subject: String,
-    /// Conversation du message (non transmise à l'interface) : sert aux règles.
-    #[serde(skip)]
-    thread_id: i64,
-}
-
-/// Nombre maximal d'aperçus joints à un événement de synchro.
-const MAX_FRESH: usize = 3;
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct StatusEvent {
-    account_id: String,
-    status: SyncStatus,
-    error: Option<String>,
-}
-
-impl SyncManager {
-    pub fn new(
-        pool: SqlitePool,
-        app: AppHandle,
-        attachments_dir: PathBuf,
-        raw_dir: PathBuf,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            pool,
-            app,
-            attachments_dir,
-            raw_dir,
-            tasks: Mutex::new(HashMap::new()),
-        })
-    }
-
-    pub async fn start_all(self: &Arc<Self>) -> Result<()> {
-        for a in account::list(&self.pool).await? {
-            self.start(a.id);
-        }
-        Ok(())
-    }
-
-    /// Démarre (ou redémarre) la synchro d'un compte.
-    pub fn start(self: &Arc<Self>, account_id: String) {
-        self.stop(&account_id);
-        let notify = Arc::new(Notify::new());
-        let ctx = Ctx {
-            pool: self.pool.clone(),
-            app: self.app.clone(),
-            attachments_dir: self.attachments_dir.clone(),
-            raw_dir: self.raw_dir.clone(),
-            account_id: account_id.clone(),
-            notify: notify.clone(),
-        };
-        let join = tauri::async_runtime::spawn(run_account(ctx));
-        self.tasks
-            .lock()
-            .unwrap()
-            .insert(account_id, Task { join, notify });
-    }
-
-    pub fn stop(&self, account_id: &str) {
-        if let Some(t) = self.tasks.lock().unwrap().remove(account_id) {
-            t.join.abort();
-        }
-    }
-
-    /// Demande une synchro complète immédiate (interrompt l'IDLE ou le backoff en cours).
-    pub fn trigger(&self, account_id: &str) {
-        if let Some(t) = self.tasks.lock().unwrap().get(account_id) {
-            t.notify.notify_one();
-        }
-    }
-}
-
-impl Ctx {
-    async fn set_status(&self, status: SyncStatus, error: Option<String>) {
-        let _ =
-            account::set_sync_state(&self.pool, &self.account_id, status, error.as_deref()).await;
-        let _ = self.app.emit(
-            "mail:status",
-            StatusEvent {
-                account_id: self.account_id.clone(),
-                status,
-                error,
-            },
-        );
-    }
-}
-
-async fn run_account(ctx: Ctx) {
-    let mut failures = 0u32; // passes interrompues depuis la dernière connexion réussie
-    loop {
-        match session_loop(&ctx, &mut failures).await {
-            Err(AppError::NotFound(_)) => return, // compte supprimé
-            Err(e) => {
-                tracing::warn!(account = %ctx.account_id, "sync interrupted: {e}");
-                ctx.set_status(SyncStatus::Error, Some(e.to_wire())).await; // codé : le front le traduit à l'affichage
-            }
-            Ok(()) => {}
-        }
-        let wait = crate::backoff::delay(MIN_BACKOFF_SECS, MAX_BACKOFF_SECS, failures);
-        tokio::select! {
-            _ = tokio::time::sleep(wait) => {}
-            _ = ctx.notify.notified() => {}
-        }
-        failures = failures.saturating_add(1);
-    }
-}
-
-async fn session_loop(ctx: &Ctx, failures: &mut u32) -> Result<()> {
+pub(super) async fn session_loop(ctx: &Ctx, acct: Account, failures: &mut u32) -> Result<()> {
     ctx.set_status(SyncStatus::Syncing, None).await;
-    let acct = account::get(&ctx.pool, &ctx.account_id).await?;
     let cred = account::resolve_credential(&acct).await?;
     // Session longue (IDLE), propre à la synchro : pas celle, courte et partagée, de `sessions`.
     let mut session = imap::connect(&acct, &cred).await?;
@@ -209,8 +47,8 @@ async fn session_loop(ctx: &Ctx, failures: &mut u32) -> Result<()> {
     let mut last_full = Instant::now();
     let mut folders = Vec::new();
     loop {
-        ctx.set_status(SyncStatus::Syncing, None).await;
-        // Copies d'envoyés en attente : avant la synchro des dossiers, pour qu'elles apparaissent dans la même passe.
+        ctx.begin_pass().await;
+        // Copies d'envoyés en attente : avant la synchro des dossiers, pour que la passe relise un serveur à jour.
         sentcopy::drain(
             &ctx.app,
             &ctx.pool,
@@ -241,49 +79,14 @@ async fn session_loop(ctx: &Ctx, failures: &mut u32) -> Result<()> {
             )
             .await?;
         }
-        ingest::refresh_threads(&ctx.pool, &touched).await?;
-        // Règles locales sur les nouveaux messages ; ceux qu'une règle a traités ne sont pas notifiés.
-        if !fresh.is_empty() {
-            let ids: Vec<i64> = fresh
-                .iter()
-                .map(|f| f.thread_id)
-                .collect::<HashSet<_>>()
-                .into_iter()
-                .collect();
-            let state = ctx.app.state::<crate::AppState>();
-            match crate::rules::apply(&ctx.pool, &state.actions, &ctx.account_id, &ids).await {
-                Ok(handled) => fresh.retain(|f| !handled.contains(&f.thread_id)),
-                Err(e) => tracing::warn!("rules: {e}"),
-            }
-        }
         if full {
             last_full = Instant::now();
         }
-        ctx.set_status(SyncStatus::Idle, None).await;
-        // Application verrouillée : ni expéditeur ni objet dans l'événement (le nombre suffit à une notification).
-        let locked = ctx
-            .app
-            .try_state::<crate::lock::Lock>()
-            .map_or(true, |l| l.is_locked());
-        let _ = ctx.app.emit(
-            "mail:synced",
-            SyncedPayload {
-                account_id: ctx.account_id.clone(),
-                new_messages,
-                fresh_total: fresh.len(),
-                fresh: if locked {
-                    Vec::new()
-                } else {
-                    fresh.into_iter().take(MAX_FRESH).collect()
-                },
-            },
-        );
+        ctx.finish_pass(&touched, fresh, new_messages).await?;
 
         // Historique : un ou plusieurs lots, puis on repasse par la synchro courante (pas d'attente).
-        let more = backfill(&mut session, ctx, &folders).await?;
-        if more {
-            let forced = ctx.notify.notified().now_or_never().is_some();
-            full = forced || last_full.elapsed() >= FULL_SYNC_EVERY;
+        if backfill(&mut session, ctx, &folders).await? {
+            full = ctx.pending_request() || last_full.elapsed() >= FULL_SYNC_EVERY;
             continue;
         }
 
@@ -296,7 +99,7 @@ async fn session_loop(ctx: &Ctx, failures: &mut u32) -> Result<()> {
         (session, forced) = if idle_supported {
             idle_wait(session, &inbox, &ctx.notify).await?
         } else {
-            polling_wait(session, &ctx.notify).await?
+            polling_wait(session, ctx).await?
         };
         full = forced || last_full.elapsed() >= FULL_SYNC_EVERY;
     }
@@ -327,21 +130,10 @@ async fn idle_wait(
 }
 
 /// Serveurs sans IDLE : NOOP toutes les 60 s.
-async fn polling_wait(mut session: ImapSession, notify: &Notify) -> Result<(ImapSession, bool)> {
-    let forced = tokio::select! {
-        _ = tokio::time::sleep(Duration::from_secs(60)) => false,
-        _ = notify.notified() => true,
-    };
+async fn polling_wait(mut session: ImapSession, ctx: &Ctx) -> Result<(ImapSession, bool)> {
+    let forced = ctx.wait(Duration::from_secs(60)).await;
     session.noop().await?;
     Ok((session, forced))
-}
-
-#[derive(Debug, sqlx::FromRow)]
-struct FolderRec {
-    id: i64,
-    path: String,
-    role: Option<FolderRole>,
-    uid_validity: Option<i64>,
 }
 
 /// Etat d'un dossier tel que le serveur l'annonce à la sélection.
@@ -385,34 +177,6 @@ impl Marks {
                 .done_at
                 .is_some_and(|t| (0..RECONCILE_MAX_AGE_SECS).contains(&(now - t)))
     }
-}
-
-/// Décode l'UTF-7 modifié des noms de dossiers IMAP (RFC 3501 §5.1.3) : `Envoy&AOk-s` → `Envoyés`.
-/// (Données du serveur, donc non fiables : on s'appuie sur une bibliothèque dédiée.)
-pub fn decode_mutf7(s: &str) -> String {
-    utf7_imap::decode_utf7_imap(s.to_string())
-}
-
-/// Enregistre (ou met à jour) un dossier du serveur ; son nom affiché est le dernier segment décodé. Retourne son id.
-pub(crate) async fn upsert_folder(
-    pool: &SqlitePool,
-    account_id: &str,
-    path: &str,
-    role: Option<FolderRole>,
-    delimiter: Option<&str>,
-) -> Result<i64> {
-    Ok(sqlx::query_scalar(
-        "INSERT INTO folders (account_id, path, name, role, delimiter) VALUES (?,?,?,?,?) \
-         ON CONFLICT(account_id, path) DO UPDATE SET name = excluded.name, role = excluded.role, delimiter = excluded.delimiter \
-         RETURNING id",
-    )
-    .bind(account_id)
-    .bind(path)
-    .bind(decode_mutf7(imap::leaf(path, delimiter)))
-    .bind(role)
-    .bind(delimiter)
-    .fetch_one(pool)
-    .await?)
 }
 
 async fn sync_folder_list(session: &mut ImapSession, ctx: &Ctx) -> Result<Vec<FolderRec>> {
@@ -462,16 +226,7 @@ async fn sync_folder_list(session: &mut ImapSession, ctx: &Ctx) -> Result<Vec<Fo
             .await?;
         ingest::refresh_threads(&ctx.pool, &threads).await?;
     }
-    // « Tous les messages » (Gmail) dupliquerait tout : non synchronisé.
-    Ok(sqlx::query_as(
-        "SELECT id, path, role, uid_validity FROM folders WHERE account_id = ? AND COALESCE(role,'') <> ? \
-         ORDER BY (role = ?) DESC, path",
-    )
-    .bind(&ctx.account_id)
-    .bind(FolderRole::All)
-    .bind(FolderRole::Inbox)
-    .fetch_all(&ctx.pool)
-    .await?)
+    synced_folders(ctx).await
 }
 
 /// Synchronise un dossier ; retourne le nombre de nouveaux messages.
@@ -598,14 +353,6 @@ async fn sync_folder(
     Ok(count)
 }
 
-/// Ce que la synchro retient d'un message qu'elle vient de ranger.
-struct Stored {
-    thread_id: i64,
-    seen: bool,
-    from: String,
-    subject: String,
-}
-
 /// UID du lot `set` plus gros que `limit` octets, par une recherche serveur (réponse minuscule, aucun corps).
 async fn oversize_uids(session: &mut ImapSession, set: &str, limit: u32) -> Result<Vec<i64>> {
     let mut big: Vec<i64> = session
@@ -659,54 +406,8 @@ async fn fetch_ingest(
     Ok(stored)
 }
 
-/// Télécharge le contenu d'un message « volumineux » (en-tête seul jusque-là) : corps, pièces jointes, brut. Le message
-/// est chargé une fois en mémoire, à la demande de l'utilisateur.
-pub async fn download_message(
-    pool: &SqlitePool,
-    attachments_dir: &std::path::Path,
-    raw_dir: &std::path::Path,
-    message_id: i64,
-) -> Result<()> {
-    let row: Option<(String, String, i64, i64)> = sqlx::query_as(
-        "SELECT m.account_id, f.path, m.uid, m.thread_id FROM messages m JOIN folders f ON f.id = m.folder_id \
-         WHERE m.id = ? AND m.oversize = 1",
-    )
-    .bind(message_id)
-    .fetch_optional(pool)
-    .await?;
-    let Some((account_id, path, uid, thread_id)) = row else {
-        return Ok(()); // déjà téléchargé
-    };
-    let mut session = sessions::acquire(pool, &account_id).await?;
-    session.select(&path).await?;
-    let mut found = None;
-    {
-        let mut stream = session
-            .uid_fetch(uid.to_string(), "(UID BODY.PEEK[])")
-            .await?;
-        while let Some(item) = stream.try_next().await? {
-            if let Some(raw) = item.body() {
-                if let Some(parsed) = ingest::parse_with(raw, None, false) {
-                    found = Some((parsed, rawstore::put(raw_dir, raw).await?));
-                }
-            }
-        }
-    }
-    session.release();
-    let Some((parsed, hash)) = found else {
-        return Err(AppError::NotFound(msg!(
-            "not_found.server_message",
-            "message {uid} not found on the server",
-            uid = uid
-        )));
-    };
-    ingest::complete_oversize(pool, attachments_dir, message_id, parsed, &hash).await?;
-    ingest::refresh_threads(pool, &HashSet::from([thread_id])).await
-}
-
-/// Range un message récupéré en entier (`UID FETCH … BODY.PEEK[]`) : le brut d'abord (source de
-/// vérité), puis l'index. `lazy_attachments` : voir `ingest::StoreOpts`. `None` si l'élément n'a ni
-/// UID ni corps, ou si le message est illisible.
+/// Range un message récupéré (`UID FETCH`) : en entier, ou son en-tête seul s'il est volumineux (voir `fetch_ingest`).
+/// `None` si l'élément n'a ni UID ni contenu, ou si le message est illisible.
 async fn ingest_item(
     ctx: &Ctx,
     f: &FolderRec,
@@ -714,70 +415,28 @@ async fn ingest_item(
     lazy_attachments: bool,
     oversize: bool,
 ) -> Result<Option<Stored>> {
-    // Message volumineux : l'en-tête seul est récupéré (voir `fetch_ingest`).
     let (Some(uid), Some(raw)) = (
         item.uid.map(i64::from),
         if oversize { item.header() } else { item.body() },
     ) else {
         return Ok(None);
     };
-    let Some(parsed) = ingest::parse_with(
-        raw,
-        item.internal_date().map(|d| d.timestamp()),
-        !lazy_attachments,
-    ) else {
-        tracing::warn!(folder = %f.path, uid, "unreadable message skipped");
-        return Ok(None);
-    };
-    let flags = ingest::Flags {
-        seen: item.flags().any(|fl| matches!(fl, Flag::Seen)),
-        flagged: item.flags().any(|fl| matches!(fl, Flag::Flagged)),
-    };
-    let from = parsed
-        .from_name
-        .clone()
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| parsed.from_addr.clone());
-    let subject = parsed.subject.clone();
-    // Un en-tête seul n'est pas un brut : pas de hachage (« '' » = rien à rapatrier), le contenu se télécharge à la demande.
-    let raw_hash = if oversize {
-        String::new()
-    } else {
-        rawstore::put(&ctx.raw_dir, raw).await?
-    };
-    let thread_id = ingest::store_with(
-        &ctx.pool,
-        &ctx.attachments_dir,
-        ingest::MessageLoc {
-            account_id: &ctx.account_id,
-            folder_id: f.id,
+    store_incoming(
+        ctx,
+        f,
+        Incoming {
             uid,
+            remote_id: None,
+            raw,
+            received: item.internal_date().map(|d| d.timestamp()),
+            seen: item.flags().any(|fl| matches!(fl, Flag::Seen)),
+            flagged: item.flags().any(|fl| matches!(fl, Flag::Flagged)),
             size: item.size.map(i64::from),
-        },
-        flags,
-        parsed,
-        ingest::StoreOpts {
-            raw_hash: Some(&raw_hash),
             lazy_attachments,
             oversize,
         },
     )
-    .await?;
-    Ok(Some(Stored {
-        thread_id,
-        seen: flags.seen,
-        from,
-        subject,
-    }))
-}
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct BackfillEvent {
-    account_id: String,
-    /// Messages du serveur pas encore rapatriés (0 : historique complet).
-    remaining: i64,
-    total: i64,
+    .await
 }
 
 /// Rapatrie l'historique : d'abord les messages sans brut (d'avant le magasin), puis les lots de
@@ -795,8 +454,7 @@ async fn backfill(session: &mut ImapSession, ctx: &Ctx, folders: &[FolderRec]) -
             break more;
         }
         // Une demande manuelle ou un réveil : on la rend à la boucle principale, qui la traitera.
-        if ctx.notify.notified().now_or_never().is_some() {
-            ctx.notify.notify_one();
+        if ctx.pending_request() {
             break true;
         }
     };
@@ -806,23 +464,7 @@ async fn backfill(session: &mut ImapSession, ctx: &Ctx, folders: &[FolderRec]) -
     if !touched.is_empty() {
         ingest::refresh_threads(&ctx.pool, &touched).await?;
     }
-    let (remaining, total): (i64, i64) = sqlx::query_as(
-        "SELECT COALESCE(SUM(MAX(f.total_count - (SELECT COUNT(*) FROM messages m WHERE m.folder_id = f.id), 0)), 0), \
-                COALESCE(SUM(f.total_count), 0) \
-         FROM folders f WHERE f.account_id = ? AND COALESCE(f.role, '') <> ?",
-    )
-    .bind(&ctx.account_id)
-    .bind(FolderRole::All)
-    .fetch_one(&ctx.pool)
-    .await?;
-    let _ = ctx.app.emit(
-        "mail:backfill",
-        BackfillEvent {
-            account_id: ctx.account_id.clone(),
-            remaining: if more { remaining.max(1) } else { 0 },
-            total,
-        },
-    );
+    ctx.report_backfill(more).await?;
     Ok(more)
 }
 
@@ -1031,8 +673,7 @@ async fn reconcile(
 #[cfg(test)]
 mod tests {
     use super::{
-        decode_mutf7, oversize_uids, Marks, Reconciled, FETCH_HEADER, RECONCILED_SQL,
-        RECONCILE_MAX_AGE_SECS,
+        oversize_uids, Marks, Reconciled, FETCH_HEADER, RECONCILED_SQL, RECONCILE_MAX_AGE_SECS,
     };
     use crate::mail::imap;
     use futures::TryStreamExt;
@@ -1125,14 +766,6 @@ mod tests {
             .unwrap();
         assert_eq!(done.marks, marks());
         assert!(marks().unchanged_since(&done, NOW));
-    }
-
-    #[test]
-    fn mutf7() {
-        assert_eq!(decode_mutf7("INBOX"), "INBOX");
-        assert_eq!(decode_mutf7("Envoy&AOk-s"), "Envoyés");
-        assert_eq!(decode_mutf7("A &- B"), "A & B");
-        assert_eq!(decode_mutf7("&2D3eAA-"), "\u{1F600}"); // paire de substitution UTF-16
     }
 
     /// Dialogue IMAP réel (Dovecot, quota de 40 Ko) : le tri par taille annoncée, puis l'en-tête seul d'un message

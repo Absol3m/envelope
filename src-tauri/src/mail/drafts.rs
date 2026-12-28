@@ -9,7 +9,7 @@
 //! L'ordre protège le brouillon : la nouvelle version est déposée **avant** de supprimer l'ancienne.
 //! Un échec entre les deux laisse deux versions (la plus récente gagne à la réouverture), jamais zéro.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use ts_rs::TS;
 
@@ -20,15 +20,17 @@ use sqlx::SqlitePool;
 
 use crate::error::{AppError, Result};
 use crate::mail::account::{Account, Credential};
+use crate::mail::remote::{Msg, Place, Remote};
 use crate::mail::smtp::{self, OutgoingMessage};
-use crate::mail::{actions, imap, ingest, rawstore, sessions};
+use crate::mail::{ingest, rawstore};
 use envelope_core::role::FolderRole;
 
 /// Version d'un brouillon connue de la base (donc déjà synchronisée depuis le serveur).
 #[derive(Debug, sqlx::FromRow)]
 struct Version {
     id: i64,
-    uid: i64,
+    #[sqlx(flatten)]
+    msg: Msg,
     path: String,
     folder_id: i64,
     thread_id: Option<i64>,
@@ -36,8 +38,8 @@ struct Version {
 
 async fn copies(pool: &SqlitePool, account_id: &str, draft_id: &str) -> Result<Vec<Version>> {
     Ok(sqlx::query_as(
-        "SELECT m.id, m.uid, f.path, m.folder_id, m.thread_id FROM messages m JOIN folders f ON f.id = m.folder_id \
-         WHERE m.account_id = ? AND m.draft_id = ? ORDER BY m.uid",
+        "SELECT m.id, m.uid, m.remote_id, f.path, m.folder_id, m.thread_id FROM messages m \
+         JOIN folders f ON f.id = m.folder_id WHERE m.account_id = ? AND m.draft_id = ? ORDER BY m.uid",
     )
     .bind(account_id)
     .bind(draft_id)
@@ -50,12 +52,13 @@ async fn copies(pool: &SqlitePool, account_id: &str, draft_id: &str) -> Result<V
 struct Recorded {
     path: String,
     uid_validity: Option<i64>,
-    uid: i64,
+    #[sqlx(flatten)]
+    msg: Msg,
 }
 
 async fn recorded(pool: &SqlitePool, account_id: &str, draft_id: &str) -> Result<Option<Recorded>> {
     Ok(sqlx::query_as(
-        "SELECT path, uid_validity, uid FROM draft_versions WHERE account_id = ? AND draft_id = ?",
+        "SELECT path, uid_validity, uid, remote_id FROM draft_versions WHERE account_id = ? AND draft_id = ?",
     )
     .bind(account_id)
     .bind(draft_id)
@@ -68,19 +71,23 @@ fn same_mailbox(r: &Recorded, path: &str, uid_validity: Option<i64>) -> bool {
     r.path == path && r.uid_validity == uid_validity
 }
 
-/// Supprime des versions du serveur (un EXPUNGE ciblé par dossier), puis de la base celles qu'elle connaît.
+/// Même message : même identifiant JMAP, sinon même UID.
+fn same_msg(a: &Msg, b: &Msg) -> bool {
+    match (&a.remote_id, &b.remote_id) {
+        (Some(x), Some(y)) => x == y,
+        (None, None) => a.uid == b.uid,
+        _ => false,
+    }
+}
+
+/// Supprime des versions du serveur, puis de la base celles qu'elle connaît.
 async fn remove_versions(
     pool: &SqlitePool,
-    session: &mut imap::ImapSession,
-    server: &BTreeMap<String, BTreeSet<i64>>,
+    remote: &mut Remote,
+    server: &BTreeMap<String, Vec<Msg>>,
     known: &[Version],
 ) -> Result<()> {
-    for (path, uids) in server {
-        if !uids.is_empty() {
-            actions::delete_on_server(session, path, &uids.iter().copied().collect::<Vec<_>>())
-                .await?;
-        }
-    }
+    remote.destroy_drafts(server).await?;
     for c in known {
         sqlx::query("DELETE FROM messages WHERE id = ?")
             .bind(c.id)
@@ -95,19 +102,25 @@ async fn remove_versions(
     Ok(())
 }
 
-/// UID des versions à supprimer : celle mémorisée (si le dossier est le même) et celles que la synchro connaît.
+/// Versions à supprimer, par dossier : celle mémorisée (si le dossier est le même) et celles que la synchro connaît.
 fn targets(
     known: &[Version],
     last: Option<&Recorded>,
     path: &str,
     uid_validity: Option<i64>,
-) -> BTreeMap<String, BTreeSet<i64>> {
-    let mut server: BTreeMap<String, BTreeSet<i64>> = BTreeMap::new();
+) -> BTreeMap<String, Vec<Msg>> {
+    let mut server: BTreeMap<String, Vec<Msg>> = BTreeMap::new();
+    let mut add = |path: &str, m: &Msg| {
+        let list = server.entry(path.to_string()).or_default();
+        if !list.iter().any(|x| same_msg(x, m)) {
+            list.push(m.clone());
+        }
+    };
     for c in known {
-        server.entry(c.path.clone()).or_default().insert(c.uid);
+        add(&c.path, &c.msg);
     }
     if let Some(r) = last.filter(|r| same_mailbox(r, path, uid_validity)) {
-        server.entry(r.path.clone()).or_default().insert(r.uid);
+        add(&r.path, &r.msg);
     }
     server
 }
@@ -127,40 +140,24 @@ pub async fn save(
     // Versions connues avant le dépôt, pour ne jamais supprimer la nouvelle.
     let known = copies(pool, &account.id, draft_id).await?;
     let last = recorded(pool, &account.id, draft_id).await?;
-    let mut session = sessions::acquire_with(account, cred).await?;
+    let mut remote = Remote::open_with(account, cred).await?;
     let result = async {
-        let path = imap::find_or_create(&mut session, FolderRole::Drafts, "Drafts").await?;
-        let uid_validity = session.select(&path).await?.uid_validity.map(i64::from);
-        session
-            .append(&path, Some("(\\Draft \\Seen)"), None, &raw)
-            .await?;
-        // La nouvelle version a le plus grand UID du dossier (liste complète, fiable : la recherche, elle, ne l'est pas aussitôt).
-        let new_uid = session
-            .uid_search("ALL")
-            .await?
-            .into_iter()
-            .max()
-            .map(i64::from)
-            .ok_or_else(|| {
-                AppError::Invalid(msg!(
-                    "draft.not_in_folder",
-                    "draft saved but not found in the folder"
-                ))
-            })?;
-        let mut server = targets(&known, last.as_ref(), &path, uid_validity);
-        if let Some(uids) = server.get_mut(&path) {
-            uids.remove(&new_uid);
+        let at = remote.role_folder(FolderRole::Drafts, "Drafts").await?;
+        let (new, uid_validity) = remote.append_draft(&at, &raw).await?;
+        let mut server = targets(&known, last.as_ref(), &at.path, uid_validity);
+        for msgs in server.values_mut() {
+            msgs.retain(|m| !same_msg(m, &new));
         }
         let known: Vec<Version> = known
             .into_iter()
-            .filter(|c| !(c.path == path && c.uid == new_uid))
+            .filter(|c| !(c.path == at.path && same_msg(&c.msg, &new)))
             .collect();
-        record(pool, &account.id, draft_id, &path, uid_validity, new_uid).await?;
-        remove_versions(pool, &mut session, &server, &known).await
+        record(pool, &account.id, draft_id, &at.path, uid_validity, &new).await?;
+        remove_versions(pool, &mut remote, &server, &known).await
     }
     .await;
     if result.is_ok() {
-        session.release();
+        remote.release();
     }
     result
 }
@@ -171,14 +168,15 @@ async fn record(
     draft_id: &str,
     path: &str,
     uid_validity: Option<i64>,
-    uid: i64,
+    msg: &Msg,
 ) -> Result<()> {
-    sqlx::query("INSERT OR REPLACE INTO draft_versions (account_id, draft_id, path, uid_validity, uid) VALUES (?, ?, ?, ?, ?)")
+    sqlx::query("INSERT OR REPLACE INTO draft_versions (account_id, draft_id, path, uid_validity, uid, remote_id) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(account_id)
         .bind(draft_id)
         .bind(path)
         .bind(uid_validity)
-        .bind(uid)
+        .bind(msg.uid)
+        .bind(&msg.remote_id)
         .execute(pool)
         .await?;
     Ok(())
@@ -196,18 +194,21 @@ pub async fn remove(
     if known.is_empty() && last.is_none() {
         return Ok(());
     }
-    let mut session = sessions::acquire_with(account, cred).await?;
+    let mut remote = Remote::open_with(account, cred).await?;
     let result = async {
         // La validité du dossier se lit en le sélectionnant : un UID mémorisé d'avant un changement ne vaut plus rien.
         let (path, uid_validity) = match &last {
-            Some(r) => (
-                r.path.clone(),
-                session.select(&r.path).await?.uid_validity.map(i64::from),
-            ),
+            Some(r) => {
+                let at = Place {
+                    path: r.path.clone(),
+                    remote_id: None,
+                };
+                (r.path.clone(), remote.validity(&at).await?)
+            }
             None => (String::new(), None),
         };
         let server = targets(&known, last.as_ref(), &path, uid_validity);
-        remove_versions(pool, &mut session, &server, &known).await?;
+        remove_versions(pool, &mut remote, &server, &known).await?;
         sqlx::query("DELETE FROM draft_versions WHERE account_id = ? AND draft_id = ?")
             .bind(&account.id)
             .bind(draft_id)
@@ -217,7 +218,7 @@ pub async fn remove(
     }
     .await;
     if result.is_ok() {
-        session.release();
+        remote.release();
     }
     result
 }
@@ -415,9 +416,13 @@ mod tests {
     /// Les versions à supprimer : celle mémorisée (même dossier, même validité) et celles de la synchro.
     #[test]
     fn versions_a_supprimer() {
+        let msg = |uid| Msg {
+            uid,
+            remote_id: None,
+        };
         let known = [Version {
             id: 1,
-            uid: 10,
+            msg: msg(10),
             path: "Drafts".into(),
             folder_id: 1,
             thread_id: None,
@@ -425,10 +430,13 @@ mod tests {
         let last = Recorded {
             path: "Drafts".into(),
             uid_validity: Some(7),
-            uid: 12,
+            msg: msg(12),
         };
         let t = targets(&known, Some(&last), "Drafts", Some(7));
-        assert_eq!(t["Drafts"].iter().copied().collect::<Vec<_>>(), [10, 12]);
+        assert_eq!(
+            t["Drafts"].iter().map(|m| m.uid).collect::<Vec<_>>(),
+            [10, 12]
+        );
         // Dossier recréé (validité différente) ou autre dossier : l'UID mémorisé ne désigne plus rien.
         assert_eq!(
             targets(&known, Some(&last), "Drafts", Some(8))["Drafts"].len(),
@@ -446,10 +454,18 @@ mod tests {
         let pool = crate::db::init_memory().await.unwrap();
         sqlx::query("INSERT INTO accounts (id,email,username,imap_host,smtp_host) VALUES ('a','me@x.fr','a','i','s')").execute(&pool).await.unwrap();
         assert!(recorded(&pool, "a", "d").await.unwrap().is_none());
-        record(&pool, "a", "d", "Drafts", Some(7), 5).await.unwrap();
-        record(&pool, "a", "d", "Drafts", Some(7), 9).await.unwrap(); // une version plus récente remplace la précédente
+        let msg = |uid| Msg {
+            uid,
+            remote_id: None,
+        };
+        record(&pool, "a", "d", "Drafts", Some(7), &msg(5))
+            .await
+            .unwrap();
+        record(&pool, "a", "d", "Drafts", Some(7), &msg(9))
+            .await
+            .unwrap(); // une version plus récente remplace la précédente
         let r = recorded(&pool, "a", "d").await.unwrap().unwrap();
-        assert_eq!((r.uid, r.uid_validity), (9, Some(7)));
+        assert_eq!((r.msg.uid, r.uid_validity), (9, Some(7)));
         assert!(recorded(&pool, "a", "autre").await.unwrap().is_none());
         // Supprimer le compte efface ses mémorisations.
         sqlx::query("DELETE FROM accounts WHERE id = 'a'")
@@ -504,7 +520,7 @@ mod tests {
         }
         let found = copies(&pool, "a", "d-9").await.unwrap();
         assert_eq!(
-            found.iter().map(|c| c.uid).collect::<Vec<_>>(),
+            found.iter().map(|c| c.msg.uid).collect::<Vec<_>>(),
             [1, 2],
             "deux versions reliées par l'identifiant"
         );

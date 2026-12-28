@@ -22,5 +22,10 @@
   "appPassword": "Mot de passe d'application",
   "changeClient": "Changer l'identifiant client",
   "passwordOrApp": "Mot de passe (ou mot de passe d'application)",
-  "connect": "Se connecter"
+  "connect": "Se connecter",
+  "jmapUrl": "Serveur JMAP (facultatif : déduit de l'adresse)",
+  "jmapHint": "Fastmail : un jeton d'API plutôt que le mot de passe. Autres serveurs : le mot de passe du compte ou un mot de passe d'application.",
+  "passwordOrToken": "Mot de passe ou jeton d'API",
+  "useJmap": "Utiliser JMAP plutôt qu'IMAP",
+  "useImap": "Utiliser IMAP et SMTP"
 }
