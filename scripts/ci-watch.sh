@@ -13,6 +13,7 @@ done
 [ -n "$id" ] || { echo "aucune exécution trouvée (le commit est-il poussé ?)"; exit 2; }
 while [ "$(gh run view "$id" --json status -q .status)" != completed ]; do sleep 15; done
 if [ "$(gh run view "$id" --json conclusion -q .conclusion)" = success ]; then echo "✓ CI verte"; exit 0; fi
-gh run view "$id" --json jobs -q '.jobs[] | select(.conclusion=="failure") | "✗ " + .name'
+# Un job annulé sans avoir démarré (runner macOS introuvable dans le délai) n'a pas de journal : le dire.
+gh run view "$id" --json jobs -q '.jobs[] | select(.conclusion!="success" and .conclusion!="skipped") | "✗ " + .name + " (" + .conclusion + (if .conclusion=="cancelled" and ([.steps[]?] | length)==0 then ", jamais démarré : pas de runner" else "" end) + ")"'
 gh run view "$id" --log-failed 2>&1 | grep -E "error|Error|FAIL|panicked|failed|AssertionError" | head -15 | cut -c1-240
 exit 1
