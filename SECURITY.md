@@ -21,7 +21,7 @@ Messages, their search index and attachments are stored **in clear text** in the
 - the **application lock** (password, Touch ID, Windows Hello), which is **not** encryption: a program that reads the files directly is not stopped, nor is a backup of the profile;
 - secrets (passwords, OAuth tokens) stay in the system keychain, never in these files.
 
-Remember to encrypt backups of the data folder. Encrypting the database itself was studied and set aside for now (see issue #9).
+Before an update changes the database format, Envelope keeps a copy of the database in the data folder (`backups/`, same permissions, the two most recent only): it holds the same data, also in clear text. Remember to encrypt backups of the data folder. Encrypting the database itself was studied and set aside for now (see issue #9).
 
 ## Supply chain
 Dependencies are monitored by Dependabot and by `cargo deny` (RustSec, licenses, sources) and `pnpm audit` in CI; publishing GitHub Actions are pinned by hash; release files come with `SHA256SUMS` and a provenance attestation (`gh attestation verify <file> --repo Absol3m/envelope`).

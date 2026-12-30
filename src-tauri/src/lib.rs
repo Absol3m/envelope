@@ -165,7 +165,9 @@ pub fn run() {
             #[cfg(debug_assertions)]
             let data_dir = std::env::var_os("ENVELOPE_DATA_DIR").map_or(data_dir, PathBuf::from);
             let db_path = db::db_path(&data_dir);
-            let pool = tauri::async_runtime::block_on(db::init(&db_path))?;
+            let backups = data_dir.join(db::BACKUP_DIR);
+            let pool =
+                tauri::async_runtime::block_on(db::init_with_backups(&db_path, Some(&backups)))?;
             let lock_config = tauri::async_runtime::block_on(lock::load_config(&pool))?;
             tracing::info!("SQLite database ready: {}", db_path.display());
 

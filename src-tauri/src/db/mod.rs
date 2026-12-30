@@ -6,7 +6,7 @@ use std::str::FromStr;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::SqlitePool;
 
-use crate::error::Result;
+use crate::error::{AppError, Result};
 
 /// Chemin du fichier de base dans le dossier de données de l'application.
 pub fn db_path(data_dir: &Path) -> PathBuf {
@@ -15,6 +15,11 @@ pub fn db_path(data_dir: &Path) -> PathBuf {
 
 /// Ouvre (et crée si besoin) la base, active WAL + clés étrangères, applique les migrations.
 pub async fn init(path: &Path) -> Result<SqlitePool> {
+    init_with_backups(path, None).await
+}
+
+/// `init` de la base de l'application : copie gardée dans `backups` avant une migration (`backup_before_migrations`).
+pub async fn init_with_backups(path: &Path, backups: Option<&Path>) -> Result<SqlitePool> {
     if let Some(parent) = path.parent() {
         crate::private::create_dir_all_sync(parent)?;
     }
@@ -32,8 +37,83 @@ pub async fn init(path: &Path) -> Result<SqlitePool> {
         .max_connections(5)
         .connect_with(opts)
         .await?;
-    sqlx::migrate!("./migrations").run(&pool).await?;
+    let migrator = sqlx::migrate!("./migrations");
+    if let Some(dir) = backups {
+        backup_before_migrations(&pool, &migrator, dir).await;
+    }
+    migrator.run(&pool).await?;
     Ok(pool)
+}
+
+/// Dossier des copies de la base prises avant une migration (dans le dossier de données).
+pub const BACKUP_DIR: &str = "backups";
+const BACKUP_PREFIX: &str = "before-migration-";
+/// Copies gardées : la plus récente et la précédente.
+const BACKUPS_KEPT: usize = 2;
+
+/// Une migration est à sens unique (une version plus ancienne de l'application ne relit plus la base) : avant d'en
+/// appliquer une à une base existante, copie cohérente de la base (`VACUUM INTO`) dans `backups/`, droits de
+/// l'utilisateur seul, en ne gardant que les `BACKUPS_KEPT` dernières. Rien pour une base neuve ou déjà à jour. Un échec
+/// (disque plein…) est journalisé sans empêcher le démarrage : la migration elle-même échouerait alors aussi.
+async fn backup_before_migrations(
+    pool: &SqlitePool,
+    migrator: &sqlx::migrate::Migrator,
+    dir: &Path,
+) {
+    use sqlx::migrate::Migrate;
+    // Dernière version appliquée, lue par sqlx lui-même ; base neuve (aucune) ou à jour (rien de plus récent) : rien.
+    let applied = async {
+        let mut conn = pool.acquire().await?;
+        conn.ensure_migrations_table(&migrator.table_name).await?;
+        Ok::<_, AppError>(conn.list_applied_migrations(&migrator.table_name).await?)
+    }
+    .await;
+    let Some(from) = applied.ok().and_then(|a| a.iter().map(|m| m.version).max()) else {
+        return;
+    };
+    // Migrations en ajout seulement (numéros croissants) : en attente = plus récente que la dernière appliquée.
+    if migrator.iter().all(|m| m.version <= from) {
+        return;
+    }
+    let at = chrono::Utc::now().timestamp_millis();
+    let file = dir.join(format!("{BACKUP_PREFIX}{at}-v{from}.db"));
+    let copied = async {
+        crate::private::create_dir_all(dir).await?;
+        crate::private::restrict_database(&file)?; // fichier vide en 0600 : `VACUUM INTO` le remplit et garde ses droits
+        sqlx::query("VACUUM INTO ?")
+            .bind(file.to_string_lossy().into_owned())
+            .execute(pool)
+            .await?;
+        Ok::<_, AppError>(())
+    }
+    .await;
+    if let Err(e) = copied {
+        let _ = tokio::fs::remove_file(&file).await;
+        tracing::warn!("couldn't copy the database before migrating: {e}");
+        return;
+    }
+    tracing::info!("database copied before migrating: {}", file.display());
+    if let Err(e) = prune_backups(dir).await {
+        tracing::warn!("couldn't remove old database copies: {e}");
+    }
+}
+
+/// Retire les copies au-delà des `BACKUPS_KEPT` plus récentes (le nom commence par l'heure de la copie).
+async fn prune_backups(dir: &Path) -> Result<()> {
+    let mut names = Vec::new();
+    let mut entries = tokio::fs::read_dir(dir).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(BACKUP_PREFIX) {
+            names.push(name);
+        }
+    }
+    // Millisecondes à 13 chiffres juste après le préfixe : l'ordre du texte est celui du temps.
+    names.sort_unstable_by(|a, b| b.cmp(a));
+    for name in names.into_iter().skip(BACKUPS_KEPT) {
+        tokio::fs::remove_file(dir.join(name)).await?;
+    }
+    Ok(())
 }
 
 /// Base SQLite en mémoire (tests). Une seule connexion : chaque connexion `:memory:` est distincte.
@@ -50,6 +130,56 @@ pub async fn init_memory() -> Result<SqlitePool> {
 
 #[cfg(test)]
 mod tests {
+    /// Base neuve ou à jour : pas de copie. Une migration en attente sur une base existante : copie lisible, avec les
+    /// données ; seules les deux plus récentes restent.
+    #[tokio::test]
+    async fn copie_avant_migration() {
+        use super::*;
+        let dir = std::env::temp_dir().join(format!("envelope-db-{}", uuid::Uuid::new_v4()));
+        let backups = dir.join(BACKUP_DIR);
+        let pool = init_with_backups(&dir.join("envelope.db"), Some(&backups))
+            .await
+            .unwrap();
+        assert!(!backups.exists(), "base neuve : rien à copier");
+        let migrator = sqlx::migrate!("./migrations");
+        backup_before_migrations(&pool, &migrator, &backups).await;
+        assert!(!backups.exists(), "base à jour : rien à copier");
+
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('t', 'v')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        // Dernière migration « pas encore appliquée » (base d'une version précédente de l'application).
+        sqlx::query("DELETE FROM _sqlx_migrations WHERE version = (SELECT MAX(version) FROM _sqlx_migrations)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for _ in 0..3 {
+            backup_before_migrations(&pool, &migrator, &backups).await;
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let files: Vec<_> = std::fs::read_dir(&backups)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(files.len(), BACKUPS_KEPT, "{files:?}");
+        let copy = SqlitePool::connect(&format!("sqlite://{}", files[0].display()))
+            .await
+            .unwrap();
+        let v: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 't'")
+            .fetch_one(&copy)
+            .await
+            .unwrap();
+        assert_eq!(v, "v");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&files[0]).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Le serveur MCP retrouve la base grâce à cet identifiant : il doit suivre `tauri.conf.json`.
     #[test]
     fn app_id_matches_tauri_conf() {
