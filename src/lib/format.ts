@@ -1,3 +1,4 @@
+import type { When } from "./api";
 import { locale, t } from "./i18n";
 
 const DAY = 86_400_000;
@@ -30,6 +31,15 @@ export const fullDateTime = (iso: string) => fullShort().format(new Date(iso));
 export const weekdayTimeOf = (d: Date) => weekdayTime().format(d);
 
 export const scheduledAt = (ms: number) => scheduled().format(ms);
+
+/** Moment d'un événement d'agenda : début et fin (millisecondes). Heure « flottante » (sans fuseau) ou journée entière :
+ *  l'heure murale est lue en UTC, donc affichée en UTC ; sinon dans le fuseau local. Journée entière : fin exclusive. */
+export function eventRange(start: When, end: When | null, allDay: boolean): string {
+  const f = dtf({ dateStyle: "full", timeStyle: allDay ? undefined : "short", timeZone: start.floating ? "UTC" : undefined });
+  if (!end) return f.format(start.at);
+  const last = allDay ? Math.max(start.at, end.at - DAY) : end.at;
+  return last === start.at ? f.format(start.at) : f.formatRange(start.at, last);
+}
 
 /** Heure du jour, « Hier », jour de semaine, puis date : le plus court lisible. */
 export function listDate(iso: string, now = new Date()): string {

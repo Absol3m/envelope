@@ -368,6 +368,9 @@ pub struct DetailAttachment {
     /// L'interface peut l'afficher (image de taille raisonnable) ; calculé après la requête.
     #[sqlx(skip)]
     pub previewable: bool,
+    /// Objet iCalendar (invitation) : l'interface affiche la carte de l'invitation ; calculé après la requête.
+    #[sqlx(skip)]
+    pub calendar: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -412,6 +415,11 @@ pub async fn get_thread_detail(pool: &SqlitePool, thread_id: i64) -> Result<Opti
     .await?;
     for a in &mut attachments {
         a.previewable = crate::attachment::previewable(&a.mime_type, a.size.max(0) as u64);
+        a.calendar = crate::attachment::is_calendar(
+            &a.mime_type,
+            a.filename.as_deref(),
+            a.size.max(0) as u64,
+        );
     }
     Ok(Some(ThreadDetail {
         id: thread_id,

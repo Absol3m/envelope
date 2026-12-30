@@ -16,6 +16,7 @@ mod db;
 #[doc(hidden)]
 pub mod dev;
 mod diskcrypt;
+mod invite;
 mod lock;
 mod mail;
 mod mcp;
@@ -304,6 +305,9 @@ pub fn run() {
             attachments::open_attachment,
             attachments::inline_images,
             attachments::save_attachments,
+            commands::message_invite,
+            commands::reply_to_invite,
+            commands::open_invite,
             commands::mcp_info,
             #[cfg(desktop)]
             update::check_update,

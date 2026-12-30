@@ -700,6 +700,7 @@ pub async fn smime_p12_check(
                 sign,
                 encrypt,
                 technology: SealTech::Smime,
+                calendar: None,
             };
             let prepare = |pw| crate::smime_send::prepare(&pool, &account, &message, pw);
             crate::pgp_store::forget_passphrases();

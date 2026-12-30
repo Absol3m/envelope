@@ -353,6 +353,7 @@ mod tests {
             sign: false,
             encrypt: false,
             technology: smtp::SealTech::OpenPgp,
+            calendar: None,
         }
     }
 

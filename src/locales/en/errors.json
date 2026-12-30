@@ -250,6 +250,10 @@
     },
     "net": {
       "unreachable": "The server {{host}} can't be reached: {{detail}}"
+    },
+    "invite": {
+      "cannot_reply": "This invitation doesn't expect an answer from this account",
+      "not_found": "This message has no invitation"
     }
   },
   "load": "Couldn't load",

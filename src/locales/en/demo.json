@@ -44,7 +44,9 @@
     },
     "calendar": {
       "subject": "Invitation: Weekly team meeting — Mon 10:00 AM",
-      "body": "Weekly team meeting\nMonday 10:00 – 10:45 AM (Paris time)\nLocation: Gutenberg room / Google Meet\n\nAttendees: Camille Laurent, Thomas Bernard, Julie Moreau, Alex Morel\n\nReply: Yes · No · Maybe"
+      "body": "Weekly team meeting\nMonday 10:00 – 10:45 AM (Paris time)\nLocation: Gutenberg room / Google Meet\n\nAttendees: Camille Laurent, Thomas Bernard, Julie Moreau, Alex Morel\n\nReply: Yes · No · Maybe",
+      "summary": "Weekly team meeting",
+      "location": "Gutenberg room / Google Meet"
     },
     "stripe": {
       "subject": "Payment receipt — €49.00",

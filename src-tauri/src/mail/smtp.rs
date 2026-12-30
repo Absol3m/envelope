@@ -10,7 +10,7 @@ use ts_rs::TS;
 use crate::error::{AppError, Result};
 use crate::mail::account::{self, Account, Credential, Security};
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(export, optional_fields)]
 #[serde(rename_all = "camelCase")]
 pub struct OutgoingMessage {
@@ -43,6 +43,11 @@ pub struct OutgoingMessage {
     /// Technologie de la signature et du chiffrement.
     #[serde(default)]
     pub technology: SealTech,
+    /// Réponse à une invitation (iMIP, RFC 6047) : objet iCalendar `METHOD:REPLY`, joint en partie `text/calendar` à
+    /// côté du texte. Rempli par le moteur seulement (`invite::prepare`), jamais par l'interface.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub calendar: Option<String>,
 }
 
 /// Technologie de signature et de chiffrement d'un message.
@@ -303,23 +308,36 @@ impl Body {
 
 fn body(out: &OutgoingMessage) -> Result<Body> {
     let attachments = attachment_parts(&out.attachments)?;
-    let text = SinglePart::builder()
-        .header(header::ContentType::TEXT_PLAIN)
-        .body(out.body_text.clone());
-    let alternative =
-        |html: &str| MultiPart::alternative_plain_html(out.body_text.clone(), html.to_owned());
-    Ok(if attachments.is_empty() {
-        match &out.body_html {
-            Some(html) => Body::Multi(alternative(html)),
-            None => Body::Single(text),
-        }
+    let text = SinglePart::plain(out.body_text.clone());
+    // Variantes du texte : HTML, puis l'objet iCalendar d'une réponse à une invitation (iMIP, RFC 6047 § 2.4), que
+    // l'agenda du destinataire traite.
+    let mut variants = Vec::new();
+    if let Some(html) = &out.body_html {
+        variants.push(SinglePart::html(html.to_owned()));
+    }
+    if let Some(ics) = &out.calendar {
+        let ct = header::ContentType::parse("text/calendar; method=REPLY; charset=utf-8")
+            .map_err(smtp_err)?;
+        variants.push(SinglePart::builder().header(ct).body(ics.clone()));
+    }
+    let content = if variants.is_empty() {
+        Body::Single(text)
     } else {
-        let body = match &out.body_html {
-            Some(html) => MultiPart::mixed().multipart(alternative(html)),
-            None => MultiPart::mixed().singlepart(text),
-        };
-        Body::Multi(attachments.into_iter().fold(body, MultiPart::singlepart))
-    })
+        Body::Multi(variants.into_iter().fold(
+            MultiPart::alternative().singlepart(text),
+            MultiPart::singlepart,
+        ))
+    };
+    if attachments.is_empty() {
+        return Ok(content);
+    }
+    let mixed = match content {
+        Body::Single(part) => MultiPart::mixed().singlepart(part),
+        Body::Multi(part) => MultiPart::mixed().multipart(part),
+    };
+    Ok(Body::Multi(
+        attachments.into_iter().fold(mixed, MultiPart::singlepart),
+    ))
 }
 
 fn build(account: &Account, out: &OutgoingMessage, draft: bool) -> Result<Message> {
@@ -565,6 +583,7 @@ mod tests {
             sign: false,
             encrypt: false,
             technology: SealTech::OpenPgp,
+            calendar: None,
         }
     }
 

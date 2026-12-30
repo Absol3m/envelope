@@ -82,5 +82,41 @@
     "noKey": "Encrypted S/MIME message: none of your certificates can open it. Import the right one in Settings › Security.",
     "failed": "This encrypted S/MIME message can't be read (corrupted, or an algorithm that isn't supported yet).",
     "decrypted": "Encrypted message, decrypted on this computer."
+  },
+  "invite": {
+    "label": "Calendar invitation",
+    "untitled": "Untitled event",
+    "cancelled": "Cancelled",
+    "recurring": "Repeats (first occurrence shown)",
+    "organizer": "Organized by {{name}}",
+    "attendees_one": "{{count}} attendee",
+    "attendees_other": "{{count}} attendees",
+    "replied": "{{name}}: {{status}}",
+    "status": {
+      "needsAction": "no answer yet",
+      "accepted": "accepted",
+      "tentative": "maybe",
+      "declined": "declined",
+      "delegated": "delegated"
+    },
+    "reply": {
+      "accepted": "Accept",
+      "tentative": "Maybe",
+      "declined": "Decline"
+    },
+    "subject": {
+      "accepted": "Accepted: {{summary}}",
+      "tentative": "Tentative: {{summary}}",
+      "declined": "Declined: {{summary}}"
+    },
+    "body": {
+      "accepted": "{{name}} has accepted the invitation “{{summary}}”.",
+      "tentative": "{{name}} may attend “{{summary}}”.",
+      "declined": "{{name}} has declined the invitation “{{summary}}”."
+    },
+    "addToCalendar": "Add to calendar",
+    "youReplied": "You answered: {{status}}",
+    "sent": "Answer sent to {{organizer}}: {{status}}",
+    "failed": "The answer couldn't be sent — {{error}}"
   }
 }

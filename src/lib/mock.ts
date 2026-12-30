@@ -4,7 +4,7 @@ import { compileSpec, parseSearch, type SearchableMessage } from "./searchSpec";
 import { classify } from "./categories";
 import { DEFAULT_EXPIRY_DAYS, linkExpires, SHARE_NAMES } from "./share";
 import type { FolderRole } from "./bindings/FolderRole";
-import type { Account, Backend, ReminderKind, Rule, Detected, DiskEncryption, LockStatus, OutgoingMessage, Template, DetailAttachment, DetailMessage, FolderRow, McpInfo, PgpAcceptanceInfo, PgpKeyInfo, PgpSigningInfo, ShareKind, ShareService, SmimeCertInfo, ThreadDetail, ThreadQuery, ThreadSummary } from "./api";
+import type { Account, Backend, Invite, ReminderKind, Rule, Detected, DiskEncryption, LockStatus, OutgoingMessage, Template, DetailAttachment, DetailMessage, FolderRow, McpInfo, PgpAcceptanceInfo, PgpKeyInfo, PgpSigningInfo, ShareKind, ShareService, SmimeCertInfo, ThreadDetail, ThreadQuery, ThreadSummary } from "./api";
 
 /* Boîte de démonstration : données crédibles, en mémoire. Sert à présenter l'interface sans
    compte (et en navigateur, hors Tauri). Les actions (lire, suivre, archiver) y sont réelles. */
@@ -124,6 +124,7 @@ function msg(p: { from: [string | null, string]; to?: [string | null, string][];
 }
 const att = (messageId: number, filename: string, mimeType: string, size: number): DetailAttachment => ({
   id: nextAtt++, messageId, filename, mimeType, size, contentId: null, isInline: false, previewable: /^(image\/(png|jpeg|gif|webp|avif|bmp|svg\+xml)|application\/pdf)$/.test(mimeType) && size <= 15 * 1024 * 1024, // reflète `envelope_core::attachment::previewable`
+  calendar: (/^(text\/calendar|application\/ics)$/i.test(mimeType) || /\.ics$/i.test(filename)) && size <= 1024 * 1024, // reflète `is_calendar`
 });
 
 const svg = (a: string, b: string, label = "") =>
@@ -133,6 +134,23 @@ const me1 = () => me("pro");
 /** Image de remplacement des pièces jointes image de la démonstration. */
 const DEMO_PHOTO = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="720" height="420"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7aa7ff"/><stop offset="1" stop-color="#f0a56c"/></linearGradient></defs><rect width="720" height="420" fill="url(#g)"/><circle cx="520" cy="130" r="48" fill="#fff" opacity=".8"/><path d="M0 420V300l160-110 140 90 120-80 200 130v90z" fill="#2f4b3a" opacity=".85"/></svg>')}`;
 const T: MockThread[] = [];
+/** Invitations d'agenda des messages de la démo (le moteur les lit dans la pièce jointe iCalendar). */
+const INVITES = new Map<number, Invite>();
+/** Prochain lundi, 10:00–10:45 heure locale. */
+function demoInvite(): Invite {
+  const start = new Date(NOW);
+  start.setDate(start.getDate() + ((8 - start.getDay()) % 7 || 7));
+  start.setHours(10, 0, 0, 0);
+  const at = start.getTime();
+  const person = (name: string, email: string, status: Invite["attendees"][number]["status"]) => ({ name, email, status });
+  const attendees = [person("Camille Laurent", "camille.laurent@atelier-nord.fr", "accepted"), person("Thomas Bernard", "thomas.bernard@atelier-nord.fr", "accepted"), person("Julie Moreau", "julie.moreau@atelier-nord.fr", "needsAction"), person("Alex Morel", "alex@atelier-nord.fr", "needsAction")];
+  return {
+    method: "request", summary: d("calendar.summary"), location: d("calendar.location"),
+    start: { at, floating: false }, end: { at: at + 45 * 60_000, floating: false }, allDay: false, recurring: true, cancelled: false,
+    organizer: { name: "Camille Laurent", email: "camille.laurent@atelier-nord.fr" },
+    attendees, attendeeCount: attendees.length, me: "alex@atelier-nord.fr", replied: null,
+  };
+}
 const add = (accountId: string, role: MockThread["role"], messages: MockMessage[], attachments: DetailAttachment[] = [], starred = false) => {
   const id = T.length + 1;
   messages.forEach((m) => (m.folderId = folderId(accountId, role)));
@@ -146,6 +164,7 @@ function seed() {
   T.length = 0;
   nextMsg = 1;
   nextAtt = 1;
+  INVITES.clear();
   // 1 — Revue de roadmap (pro, non lu, pièce jointe)
   {
     const m1 = msg({ subject: d("roadmap.subject"), from: ["Camille Laurent", "camille.laurent@atelier-nord.fr"], to: [proMe], at: 190, text: d("roadmap.m1") });
@@ -169,7 +188,11 @@ function seed() {
     html: `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#1f2328;font-size:14px;line-height:1.5"><p>${d("github.opened", { user: "<strong>Absol3m</strong>" })}</p><div style="border:1px solid #d0d7de;border-radius:8px;padding:14px 16px;margin:12px 0"><div style="font-size:16px;font-weight:600">${d("github.title")} <span style="color:#6e7781;font-weight:400">#14</span></div><div style="color:#57606a;margin-top:4px">main ← feature/mcp-readonly · <span style="color:#1a7f37">+1 482</span> <span style="color:#cf222e">−37</span></div></div><p>${d("github.intro", { name: '<code style="background:#eff1f3;padding:2px 6px;border-radius:6px">envelope-mcp</code>' })}</p><ul><li>${d("github.stdio")}</li><li>${d("github.tools")}</li><li>${d("github.warning")}</li></ul><pre style="background:#f6f8fa;border-radius:8px;padding:12px;overflow:auto;font-size:12px">claude mcp add envelope -- ./envelope-mcp</pre><p><a href="https://github.com/Absol3m/envelope/pull/14" style="display:inline-block;background:#1f883d;color:#fff;text-decoration:none;padding:8px 16px;border-radius:6px;font-weight:600">${d("github.view")}</a></p><p style="color:#6e7781;font-size:12px;margin-top:24px">${d("github.footer")}</p></div>`,
   })]);
   // 5 — Calendrier (pro)
-  add("pro", "inbox", [msg({ subject: d("calendar.subject"), from: ["Google Agenda", "calendar-notification@google.com"], to: [proMe], at: 180, read: false, text: d("calendar.body") })]);
+  {
+    const m = msg({ subject: d("calendar.subject"), from: ["Google Agenda", "calendar-notification@google.com"], to: [proMe], at: 180, read: false, text: d("calendar.body") });
+    add("pro", "inbox", [m], [att(m.id, "invite.ics", "text/calendar", 1_820)]);
+    INVITES.set(m.id, demoInvite());
+  }
   // 6 — Stripe (pro, HTML, lu)
   add("pro", "inbox", [msg({
     subject: d("stripe.subject"), from: ["Stripe", "receipts@stripe.com"], to: [proMe], at: 1620, auto: true,
@@ -522,6 +545,13 @@ export const demoBackend: Backend = {
   attachmentSrc: () => DEMO_PHOTO,
   saveAttachments: () => delay(0, 60),
   inlineImages: () => delay({}, 10),
+  messageInvite: (messageId) => delay(INVITES.get(messageId) ?? null, 20),
+  replyToInvite: async (messageId, reply) => {
+    const invite = INVITES.get(messageId);
+    if (invite) invite.replied = reply;
+    return delay(undefined);
+  },
+  openInvite: () => delay(undefined, 60),
   downloadMessage: (messageId) => {
     for (const t of T) for (const m of t.messages) if (m.id === messageId) { m.oversize = false; m.bodyText = d("bigfile.body"); }
     return delay(undefined, 700);

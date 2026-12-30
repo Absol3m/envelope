@@ -90,6 +90,7 @@ dunce = "1"             # chemins Windows sans préfixe \\?\ (ouverture des piè
 pgp = "0.23"
 # Générateur de nombres aléatoires de rpgp (rand_core 0.6) : même version majeure que lui, sinon les traits ne correspondent pas.
 rand = "0.10"
+calcard = { version = "0.3", default-features = false }
 
 [profile.release]
 lto = true

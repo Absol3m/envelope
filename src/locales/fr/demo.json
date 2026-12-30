@@ -44,7 +44,9 @@
     },
     "calendar": {
       "subject": "Invitation : Point hebdo équipe — lun. 10:00",
-      "body": "Point hebdo équipe\nlundi 10:00 – 10:45 (heure de Paris)\nLieu : Salle Gutenberg / Google Meet\n\nParticipants : Camille Laurent, Thomas Bernard, Julie Moreau, Alex Morel\n\nRépondre : Oui · Non · Peut-être"
+      "body": "Point hebdo équipe\nlundi 10:00 – 10:45 (heure de Paris)\nLieu : Salle Gutenberg / Google Meet\n\nParticipants : Camille Laurent, Thomas Bernard, Julie Moreau, Alex Morel\n\nRépondre : Oui · Non · Peut-être",
+      "summary": "Point hebdo équipe",
+      "location": "Salle Gutenberg / Google Meet"
     },
     "stripe": {
       "subject": "Reçu de paiement — 49,00 €",

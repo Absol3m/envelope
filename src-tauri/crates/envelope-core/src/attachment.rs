@@ -32,6 +32,19 @@ pub fn previewable(mime: &str, size: u64) -> bool {
     size <= PREVIEW_MAX && (is_image(mime) || is_pdf(mime))
 }
 
+/// Taille maximale d'un objet iCalendar lu (une invitation fait quelques Ko ; au-delà, ce n'en est pas une).
+pub const CALENDAR_MAX: u64 = 1024 * 1024;
+
+/// Objet iCalendar (invitation, réponse, annulation) : une seule règle, pour l'interface (carte d'invitation) et pour
+/// le moteur qui le lit.
+pub fn is_calendar(mime: &str, filename: Option<&str>, size: u64) -> bool {
+    let typed = ["text/calendar", "application/ics"]
+        .iter()
+        .any(|t| t.eq_ignore_ascii_case(mime));
+    let named = filename.is_some_and(|f| f.to_ascii_lowercase().ends_with(".ics"));
+    size <= CALENDAR_MAX && (typed || named)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -47,5 +60,13 @@ mod tests {
         assert!(is_image("image/png") && !is_image("application/pdf"));
         assert!(!previewable("image/tiff", 10));
         assert!(!previewable("text/html", 10));
+        assert!(is_calendar("Text/Calendar", None, 2_000));
+        assert!(is_calendar(
+            "application/octet-stream",
+            Some("Invite.ICS"),
+            2_000
+        ));
+        assert!(!is_calendar("text/plain", Some("notes.txt"), 2_000));
+        assert!(!is_calendar("text/calendar", None, CALENDAR_MAX + 1));
     }
 }

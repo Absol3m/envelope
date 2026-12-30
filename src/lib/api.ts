@@ -51,6 +51,10 @@ export type { OAuthStatus } from "./bindings/OAuthStatus";
 export type { OutgoingMessage } from "./bindings/OutgoingMessage";
 export type { Provider } from "./bindings/Provider";
 export type { Protocol } from "./bindings/Protocol";
+export type { Invite } from "./bindings/Invite";
+export type { Reply as InviteReply } from "./bindings/Reply";
+export type { PartStat } from "./bindings/PartStat";
+export type { When } from "./bindings/When";
 export type { ReminderKind } from "./bindings/ReminderKind";
 export type { Rule } from "./bindings/Rule";
 export type { SieveState } from "./bindings/SieveState";
@@ -63,6 +67,8 @@ export type { ThreadDetail } from "./bindings/ThreadDetail";
 export type { ThreadSummary } from "./bindings/ThreadSummary";
 export type { Unsubscribe } from "./bindings/Unsubscribe";
 import type { Account } from "./bindings/Account";
+import type { Invite } from "./bindings/Invite";
+import type { Reply as InviteReply } from "./bindings/Reply";
 import type { PgpAcceptance } from "./bindings/PgpAcceptance";
 import type { PgpAcceptanceInfo } from "./bindings/PgpAcceptanceInfo";
 import type { PgpInspection } from "./bindings/PgpInspection";
@@ -215,6 +221,12 @@ export interface Backend {
   saveAttachments(ids: number[]): Promise<number>;
   /** Images `cid:` du message : identifiant de contenu → URL (protocole `attachment://`). */
   inlineImages(messageId: number): Promise<Record<string, string>>;
+  /** Invitation d'agenda jointe au message (iMIP), ou `null`. */
+  messageInvite(messageId: number): Promise<Invite | null>;
+  /** Répond à l'organisateur (objet et texte dans la langue de l'interface) ; la réponse est notée. */
+  replyToInvite(messageId: number, reply: InviteReply, subject: string, body: string): Promise<void>;
+  /** Ouvre l'invitation dans l'agenda du système. */
+  openInvite(messageId: number): Promise<void>;
   /** Télécharge le contenu d'un message volumineux (en-tête seul à la synchro). */
   downloadMessage(messageId: number): Promise<void>;
   pgpListKeys(): Promise<PgpKeyInfo[]>;
@@ -358,6 +370,9 @@ export const tauriBackend: Backend = {
   openAttachment: (attachmentId) => invoke("open_attachment", { attachmentId }),
   attachmentSrc: (id) => convertFileSrc(String(id), "attachment"),
   saveAttachments: (attachmentIds) => invoke("save_attachments", { attachmentIds }),
+  messageInvite: (messageId) => invoke("message_invite", { messageId }),
+  replyToInvite: (messageId, reply, subject, body) => invoke("reply_to_invite", { messageId, reply, subject, body }),
+  openInvite: (messageId) => invoke("open_invite", { messageId }),
   downloadMessage: (messageId) => invoke("download_message", { messageId }),
   pgpListKeys: () => invoke("pgp_list_keys"),
   pgpImportKey: (armored) => invoke("pgp_import_key", { armored }),

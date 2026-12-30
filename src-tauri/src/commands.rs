@@ -1518,3 +1518,40 @@ mod tests {
         }
     }
 }
+
+// ---------- Invitations d'agenda (iMIP) ----------
+
+/// Invitation d'agenda jointe au message, s'il y en a une.
+#[tauri::command]
+pub async fn message_invite(
+    state: State<'_, AppState>,
+    message_id: i64,
+) -> Result<Option<crate::invite::Invite>> {
+    crate::invite::for_message(&state, message_id).await
+}
+
+/// Répond à l'invitation du message (objet et texte rédigés par l'interface, dans sa langue), puis note la réponse.
+#[tauri::command]
+pub async fn reply_to_invite(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    message_id: i64,
+    reply: crate::invite::Reply,
+    subject: String,
+    body: String,
+) -> Result<()> {
+    let prepared = crate::invite::prepare(&state, message_id, reply, subject, body).await?;
+    deliver(&app, &state, &prepared.account.id, &prepared.message, None).await?;
+    crate::invite::record(&state.db, &prepared).await
+}
+
+/// Ouvre l'invitation dans l'agenda du système (fichier `.ics`, marqué comme téléchargé : le système avertit).
+#[tauri::command]
+pub async fn open_invite(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    message_id: i64,
+) -> Result<()> {
+    let path = crate::invite::calendar_file(&state, message_id).await?;
+    crate::attachments::open_marked(&app, &path)
+}

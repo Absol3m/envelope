@@ -79,11 +79,16 @@ pub async fn open_attachment(
             name = name
         )));
     }
-    let path = file.path;
-    mark_downloaded(&path);
+    open_marked(&app, &file.path)
+}
+
+/// Confie un fichier venu d'un mail à l'application du système, après avoir posé la quarantaine (le système avertit
+/// comme pour tout fichier téléchargé).
+pub(crate) fn open_marked(app: &AppHandle, path: &std::path::Path) -> Result<()> {
+    mark_downloaded(path);
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
-        .map_err(|e| AppError::Invalid((e.to_string()).into()))
+        .map_err(|e| AppError::Invalid(e.to_string().into()))
 }
 
 /// Extensions qui s'ouvrent d'un clic : documents sans code actif, images, audio, vidéo, archives. Liste blanche : une

@@ -110,6 +110,15 @@ impl Account {
         self.protocol == Protocol::Imap && self.provider.may_offer_sieve()
     }
 
+    /// L'adresse est-elle celle du compte ou d'un de ses alias (casse ignorée) ?
+    pub fn owns_address(&self, email: &str) -> bool {
+        self.email.eq_ignore_ascii_case(email)
+            || self
+                .identities
+                .iter()
+                .any(|i| i.email.eq_ignore_ascii_case(email))
+    }
+
     /// Faut-il déposer nous-mêmes une copie de chaque message envoyé : voulu par l'utilisateur, et le serveur ne le fait pas.
     pub fn keeps_sent_copy(&self) -> bool {
         self.copy_sent && !self.server_files_sent()

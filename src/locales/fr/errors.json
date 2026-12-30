@@ -250,6 +250,10 @@
     },
     "net": {
       "unreachable": "Le serveur {{host}} est injoignable : {{detail}}"
+    },
+    "invite": {
+      "cannot_reply": "Cette invitation n'attend pas de réponse de ce compte",
+      "not_found": "Ce message n'a pas d'invitation"
     }
   },
   "load": "Chargement impossible",

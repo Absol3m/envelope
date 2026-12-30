@@ -82,5 +82,41 @@
     "noKey": "Message S/MIME chiffré : aucun de tes certificats ne peut l'ouvrir. Importe le bon dans Réglages › Sécurité.",
     "failed": "Ce message S/MIME chiffré est illisible (corrompu, ou algorithme pas encore pris en charge).",
     "decrypted": "Message chiffré, déchiffré sur cet ordinateur."
+  },
+  "invite": {
+    "label": "Invitation d'agenda",
+    "untitled": "Événement sans titre",
+    "cancelled": "Annulé",
+    "recurring": "Répété (première occurrence affichée)",
+    "organizer": "Organisé par {{name}}",
+    "attendees_one": "{{count}} participant",
+    "attendees_other": "{{count}} participants",
+    "replied": "{{name}} : {{status}}",
+    "status": {
+      "needsAction": "pas encore de réponse",
+      "accepted": "accepté",
+      "tentative": "peut-être",
+      "declined": "refusé",
+      "delegated": "délégué"
+    },
+    "reply": {
+      "accepted": "Accepter",
+      "tentative": "Peut-être",
+      "declined": "Refuser"
+    },
+    "subject": {
+      "accepted": "Accepté : {{summary}}",
+      "tentative": "Provisoire : {{summary}}",
+      "declined": "Refusé : {{summary}}"
+    },
+    "body": {
+      "accepted": "{{name}} a accepté l'invitation « {{summary}} ».",
+      "tentative": "{{name}} participera peut-être à « {{summary}} ».",
+      "declined": "{{name}} a refusé l'invitation « {{summary}} »."
+    },
+    "addToCalendar": "Ajouter à l'agenda",
+    "youReplied": "Vous avez répondu : {{status}}",
+    "sent": "Réponse envoyée à {{organizer}} : {{status}}",
+    "failed": "La réponse n'a pas pu être envoyée — {{error}}"
   }
 }

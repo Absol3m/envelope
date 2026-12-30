@@ -4,4 +4,8 @@ export type DetailAttachment = { id: number, messageId: number, filename: string
 /**
  * L'interface peut l'afficher (image de taille raisonnable) ; calculé après la requête.
  */
-previewable: boolean, };
+previewable: boolean, 
+/**
+ * Objet iCalendar (invitation) : l'interface affiche la carte de l'invitation ; calculé après la requête.
+ */
+calendar: boolean, };

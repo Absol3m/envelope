@@ -16,6 +16,7 @@ import { t as tr } from "@/lib/i18n";
 import { AttachmentPreview, InlineImage } from "./AttachmentPreview";
 import { PgpBanner, usePgp } from "./PgpStatus";
 import { SmimeBanner, useSmime } from "./SmimeStatus";
+import { InviteCard } from "./InviteCard";
 
 // ───────────── Corps du message ─────────────
 
@@ -236,7 +237,7 @@ const CARD = "rounded-[10px] bg-hover";
 /** Gouttière du volet de lecture : contenu pleine largeur, collé à gauche (conversation et squelette). */
 const GUTTER = "px-4 pt-5";
 
-function MessageCard({ m, atts, me, expanded, onToggle }: { m: DetailMessage; atts: DetailAttachment[]; me: string; expanded: boolean; onToggle(): void }) {
+function MessageCard({ m, atts, me, myName, expanded, onToggle }: { m: DetailMessage; atts: DetailAttachment[]; me: string; myName: string; expanded: boolean; onToggle(): void }) {
   const [details, setDetails] = useState(false);
   const sender = displayName(m.fromName, m.fromAddr);
   const preview = (m.bodyText ?? "").split(/\n/).find((l) => l.trim() && !l.startsWith(">"))?.trim() ?? "";
@@ -281,6 +282,7 @@ function MessageCard({ m, atts, me, expanded, onToggle }: { m: DetailMessage; at
 
       <PgpBanner pgp={pgp} />
       <SmimeBanner smime={smime} />
+      {atts.some((a) => a.calendar) && <InviteCard messageId={m.id} myName={myName} />}
 
       {details && (
         <dl className="selectable anim-fade-in mt-3 grid grid-cols-[52px_1fr] gap-x-3 gap-y-1 rounded-lg bg-bg-subtle px-3 py-2 text-[12px]">
@@ -393,7 +395,7 @@ function ThreadView({ d, account }: { d: ThreadDetail; account?: Account }) {
       </div>
       <div className="mt-4 space-y-1.5">
         {d.messages.map((m) => (
-          <MessageCard key={m.id} m={m} atts={d.attachments.filter((a) => a.messageId === m.id)} me={account?.email ?? ""} expanded={expanded.has(m.id)} onToggle={() => toggle(m.id)} />
+          <MessageCard key={m.id} m={m} atts={d.attachments.filter((a) => a.messageId === m.id)} me={account?.email ?? ""} myName={account?.displayName ?? ""} expanded={expanded.has(m.id)} onToggle={() => toggle(m.id)} />
         ))}
       </div>
     </div>

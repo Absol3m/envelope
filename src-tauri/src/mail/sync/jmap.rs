@@ -599,6 +599,7 @@ mod tests {
             sign: false,
             encrypt: false,
             technology: SealTech::OpenPgp,
+            calendar: None,
         };
         remote::send(&acct, &cred, Outgoing::Plain(&out))
             .await

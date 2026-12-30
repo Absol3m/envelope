@@ -240,6 +240,7 @@ async fn send_mailto(account: &Account, cred: &Credential, mailto: &str) -> Resu
         sign: false,
         encrypt: false,
         technology: smtp::SealTech::OpenPgp,
+        calendar: None,
     };
     remote::send(account, cred, remote::Outgoing::Plain(&out))
         .await

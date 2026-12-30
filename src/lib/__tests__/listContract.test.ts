@@ -24,7 +24,7 @@ const demoThreads = (): MockThread[] =>
     }));
     return {
       id: t.id, accountId: t.account, role: scenario.folders.find((f) => f.id === folderId)!.role, starred: t.starred, pinned: t.pinned, messages,
-      attachments: t.attachments ? [{ id: t.id, messageId: messages[messages.length - 1].id, filename: "pj.pdf", mimeType: "application/pdf", size: 1, contentId: null, isInline: false, previewable: false }] : [],
+      attachments: t.attachments ? [{ id: t.id, messageId: messages[messages.length - 1].id, filename: "pj.pdf", mimeType: "application/pdf", size: 1, contentId: null, isInline: false, previewable: false, calendar: false }] : [],
       reminder: t.reminder,
     };
   });
