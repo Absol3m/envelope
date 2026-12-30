@@ -6,6 +6,12 @@ set -eu
 base="${1:-}"
 case "$base" in ""|0000000000000000000000000000000000000000) echo "::warning::contrat de la liste : pas de commit de base, contrôle ignoré"; exit 0 ;; esac
 git fetch --no-tags --depth=1 origin "$base" >/dev/null 2>&1 || { echo "::warning::contrat de la liste : base introuvable, contrôle ignoré"; exit 0; }
+# Clone superficiel en CI : sans l'historique de la plage, `git log base..HEAD` ne verrait que le dernier commit poussé
+# (et manquerait un « [contrat inchangé] » plus ancien du même push).
+if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+  git fetch --no-tags --shallow-exclude="$base" origin "$(git rev-parse HEAD)" >/dev/null 2>&1 \
+    || git fetch --no-tags --deepen=1000 origin "$(git rev-parse HEAD)" >/dev/null 2>&1 || true
+fi
 changed=$(git diff --name-only "$base" HEAD)
 engine='src-tauri/crates/envelope-core/src/(thread|search)\.rs|src/lib/(mock|searchSpec)\.ts'
 if echo "$changed" | grep -Eq "^($engine)$" && ! echo "$changed" | grep -q '^src-tauri/tests/contract/list_threads.json$'; then
