@@ -247,6 +247,61 @@ pub async fn save_attachments(
     }
 }
 
+/// Glisse des pièces jointes hors de la fenêtre (Finder, bureau, autre application) : glisser natif du système
+/// (bibliothèque `drag` de CrabNebula, celle du plugin Tauri ; appelée ici plutôt que depuis l'interface, qui ne peut
+/// ainsi glisser que des pièces jointes, jamais un chemin de son choix). Chaque fichier glissé est une copie sous son
+/// nom assaini, marquée comme téléchargée (le système avertit à l'ouverture), dans `attachments/drag/` ; la série
+/// précédente est effacée.
+#[tauri::command]
+pub async fn drag_attachments(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    attachment_ids: Vec<i64>,
+) -> Result<()> {
+    let base = state.attachments_dir.join("drag");
+    if let Err(e) = tokio::fs::remove_dir_all(&base).await {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            tracing::debug!("drag: previous copies kept: {e}");
+        }
+    }
+    let mut paths = Vec::new();
+    for (i, id) in attachment_ids.into_iter().enumerate() {
+        let file = attachment_file(&state.db, &state.attachments_dir, &state.raw_dir, id).await?;
+        // Un dossier par fichier : deux pièces jointes de même nom gardent chacune le leur.
+        let dir = base.join(i.to_string());
+        crate::private::create_dir_all(&dir).await?;
+        let dest = dir.join(attachment_file_name(file.filename.as_deref()));
+        copy_marked(&file.path, &dest).await?;
+        paths.push(dest);
+    }
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let target = window.clone();
+    window.run_on_main_thread(move || {
+        let icon = drag::Image::Raw(include_bytes!("../icons/32x32.png").to_vec());
+        #[cfg(target_os = "linux")]
+        let handle = match target.gtk_window() {
+            Ok(w) => w,
+            Err(e) => return tracing::warn!("drag: no window: {e}"),
+        };
+        #[cfg(not(target_os = "linux"))]
+        let handle = &target;
+        #[cfg(target_os = "linux")]
+        let handle = &handle;
+        if let Err(e) = drag::start_drag(
+            handle,
+            drag::DragItem::Files(paths),
+            icon,
+            |_, _| {},
+            drag::Options::default(),
+        ) {
+            tracing::warn!("drag: {e}");
+        }
+    })?;
+    Ok(())
+}
+
 /// Images « inline » d'un message (`cid:`) : identifiant de contenu → identifiant de pièce jointe, que l'interface
 /// sert par le protocole `attachment://` (même règle d'affichage que l'aperçu : `previewable`, images seulement).
 #[tauri::command]

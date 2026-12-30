@@ -544,6 +544,7 @@ export const demoBackend: Backend = {
   openAttachment: () => delay(undefined, 60),
   attachmentSrc: () => DEMO_PHOTO,
   saveAttachments: () => delay(0, 60),
+  dragAttachments: () => Promise.resolve(), // pas de fichier à glisser hors du navigateur
   inlineImages: () => delay({}, 10),
   messageInvite: (messageId) => delay(INVITES.get(messageId) ?? null, 20),
   replyToInvite: async (messageId, reply) => {

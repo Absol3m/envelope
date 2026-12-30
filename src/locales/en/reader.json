@@ -118,5 +118,6 @@
     "youReplied": "You answered: {{status}}",
     "sent": "Answer sent to {{organizer}}: {{status}}",
     "failed": "The answer couldn't be sent — {{error}}"
-  }
+  },
+  "dragHint": "Drag to the desktop or another app to copy it"
 }

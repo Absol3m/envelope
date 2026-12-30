@@ -219,6 +219,8 @@ export interface Backend {
   attachmentSrc(id: number): string;
   /** Sélecteur natif (« Enregistrer sous », ou un dossier s'il y en a plusieurs) ; rend le nombre enregistré, 0 si annulé. */
   saveAttachments(ids: number[]): Promise<number>;
+  /** Glisser natif hors de la fenêtre (Finder, bureau, autre application) : à appeler au début du glisser. */
+  dragAttachments(ids: number[]): Promise<void>;
   /** Images `cid:` du message : identifiant de contenu → URL (protocole `attachment://`). */
   inlineImages(messageId: number): Promise<Record<string, string>>;
   /** Invitation d'agenda jointe au message (iMIP), ou `null`. */
@@ -370,6 +372,7 @@ export const tauriBackend: Backend = {
   openAttachment: (attachmentId) => invoke("open_attachment", { attachmentId }),
   attachmentSrc: (id) => convertFileSrc(String(id), "attachment"),
   saveAttachments: (attachmentIds) => invoke("save_attachments", { attachmentIds }),
+  dragAttachments: (attachmentIds) => invoke("drag_attachments", { attachmentIds }),
   messageInvite: (messageId) => invoke("message_invite", { messageId }),
   replyToInvite: (messageId, reply, subject, body) => invoke("reply_to_invite", { messageId, reply, subject, body }),
   openInvite: (messageId) => invoke("open_invite", { messageId }),

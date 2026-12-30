@@ -305,6 +305,7 @@ pub fn run() {
             attachments::open_attachment,
             attachments::inline_images,
             attachments::save_attachments,
+            attachments::drag_attachments,
             commands::message_invite,
             commands::reply_to_invite,
             commands::open_invite,

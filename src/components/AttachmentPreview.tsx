@@ -37,12 +37,12 @@ export function AttachmentPreview({ item, onClose, onSave, onOpen }: { item: Det
 
 /** Image jointe affichée dans le fil, sous le message : chargée par le moteur de rendu à l'approche de l'écran
  *  (`loading="lazy"`), hauteur bornée. `onFail` : illisible, l'appelant la garde comme simple pièce jointe. */
-export function InlineImage({ item, onOpen, onSave, onFail }: { item: DetailAttachment; onOpen(): void; onSave(): void; onFail(): void }) {
+export function InlineImage({ item, onOpen, onSave, onFail, onDragOut }: { item: DetailAttachment; onOpen(): void; onSave(): void; onFail(): void; onDragOut(): void }) {
   const src = useSrc(item.id);
   const [loaded, setLoaded] = useState(false);
   const name = item.filename ?? tr("reader:attachment");
   return (
-    <div className="group relative inline-block max-w-full overflow-hidden rounded-xl bg-bg shadow-card" style={loaded ? undefined : { minWidth: 240, minHeight: 160 }}>
+    <div draggable onDragStart={(e) => { e.preventDefault(); onDragOut(); }} className="group relative inline-block max-w-full overflow-hidden rounded-xl bg-bg shadow-card" style={loaded ? undefined : { minWidth: 240, minHeight: 160 }}>
       <button onClick={onOpen} className="block" aria-label={name}>
         <img src={src} alt={name} loading="lazy" onLoad={() => setLoaded(true)} onError={onFail} className="block max-h-[360px] max-w-full object-contain" />
       </button>

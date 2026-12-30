@@ -196,15 +196,17 @@ function Attachments({ items }: { items: DetailAttachment[] }) {
   const chips = items.filter((a) => !isShown(a));
   const fail = (key: "reader:openFailed" | "reader:saveFailed") => (e: unknown) => toast({ message: tr(key, { error: String(e) }), tone: "error" });
   const open = (a: DetailAttachment) => backend.openAttachment(a.id).catch(fail("reader:openFailed"));
+  // Glisser hors de la fenêtre : le système prend la main (glisser natif), pas le glisser HTML de la vue web.
+  const dragOut = (a: DetailAttachment) => void backend.dragAttachments([a.id]).catch(fail("reader:saveFailed"));
   const save = (list: DetailAttachment[]) => backend.saveAttachments(list.map((a) => a.id)).then((n) => n > 0 && toast({ message: tr("reader:saved", { count: n }) }), fail("reader:saveFailed"));
   return (
     <div className="mt-3 flex flex-col items-start gap-2">
-      {shown.map((a) => <InlineImage key={a.id} item={a} onOpen={() => setPreview(a)} onSave={() => void save([a])} onFail={() => setUnshown((s) => new Set(s).add(a.id))} />)}
+      {shown.map((a) => <InlineImage key={a.id} item={a} onOpen={() => setPreview(a)} onSave={() => void save([a])} onFail={() => setUnshown((s) => new Set(s).add(a.id))} onDragOut={() => dragOut(a)} />)}
       {(chips.length > 0 || items.length > 1) && <div className="flex flex-wrap items-center gap-2">
       {chips.map((a) => {
         const Icon = attachmentIcon(a.mimeType);
         return (
-          <div key={a.id} className="group flex max-w-[300px] items-center rounded-lg bg-bg shadow-card">
+          <div key={a.id} draggable onDragStart={(e) => { e.preventDefault(); dragOut(a); }} title={tr("reader:dragHint")} className="group flex max-w-[300px] items-center rounded-lg bg-bg shadow-card">
             <button onClick={() => (inApp(a) ? setPreview(a) : void open(a))} className="press flex min-w-0 items-center gap-2.5 rounded-l-lg py-1.5 pl-2 pr-2 text-left hover:bg-hover">
               <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent"><Icon size={16} /></span>
               <span className="min-w-0">

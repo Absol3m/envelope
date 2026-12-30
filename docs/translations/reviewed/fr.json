@@ -720,6 +720,7 @@
  "reader:invite.youReplied": "34e64ceb",
  "reader:invite.sent": "699fa862",
  "reader:invite.failed": "2092c424",
+ "reader:dragHint": "aae7dd69",
  "rules:moves.none": "b3a8b5e2",
  "rules:moves.archive": "2621c6fd",
  "rules:moves.trash": "572a73d3",
