@@ -3,4 +3,8 @@
 /**
  * Aperçu d'un nouveau message pour la notification. Contenu de l'expéditeur : non fiable, affiché en texte brut.
  */
-export type FreshMail = { from: string, subject: string, };
+export type FreshMail = { from: string, subject: string, 
+/**
+ * Catégorie « Prioritaires » (ni lettre d'information ni notification automatique).
+ */
+priority: boolean, };

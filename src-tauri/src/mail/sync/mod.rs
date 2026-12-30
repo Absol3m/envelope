@@ -86,6 +86,8 @@ struct SyncedPayload {
     fresh: Vec<FreshMail>,
     /// Nombre total de ces messages (au-delà du plafond de `fresh`).
     fresh_total: usize,
+    /// Parmi eux, ceux de la catégorie « Prioritaires » (zone de focus : seuls ceux-là notifient).
+    fresh_priority: usize,
 }
 
 /// Aperçu d'un nouveau message pour la notification. Contenu de l'expéditeur : non fiable, affiché en texte brut.
@@ -95,6 +97,8 @@ struct SyncedPayload {
 struct FreshMail {
     from: String,
     subject: String,
+    /// Catégorie « Prioritaires » (ni lettre d'information ni notification automatique).
+    priority: bool,
     /// Conversation du message (non transmise à l'interface) : sert aux règles.
     #[serde(skip)]
     thread_id: i64,
@@ -211,6 +215,8 @@ impl Ctx {
                 Ok(handled) => fresh.retain(|f| !handled.contains(&f.thread_id)),
                 Err(e) => tracing::warn!("rules: {e}"),
             }
+            // Les prioritaires d'abord : ils doivent tenir dans les `MAX_FRESH` aperçus quand seuls eux notifient.
+            fresh.sort_by_key(|f| !f.priority);
         }
         self.set_status(SyncStatus::Idle, None).await;
         // Application verrouillée : ni expéditeur ni objet dans l'événement (le nombre suffit à une notification).
@@ -224,6 +230,7 @@ impl Ctx {
                 account_id: self.account_id.clone(),
                 new_messages,
                 fresh_total: fresh.len(),
+                fresh_priority: fresh.iter().filter(|f| f.priority).count(),
                 fresh: if locked {
                     Vec::new()
                 } else {
@@ -369,6 +376,8 @@ struct Stored {
     seen: bool,
     from: String,
     subject: String,
+    /// Catégorie « Prioritaires » (zone de focus).
+    priority: bool,
 }
 
 /// Message reçu du serveur, à ranger.
@@ -403,6 +412,7 @@ async fn store_incoming(
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| parsed.from_addr.clone());
     let subject = parsed.subject.clone();
+    let priority = parsed.category == envelope_core::category::Category::Priority;
     // Un en-tête seul n'est pas un brut : pas de hachage (« '' » = rien à rapatrier), le contenu se télécharge à la demande.
     let raw_hash = if m.oversize {
         String::new()
@@ -436,6 +446,7 @@ async fn store_incoming(
         seen: m.seen,
         from,
         subject,
+        priority,
     }))
 }
 

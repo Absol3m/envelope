@@ -129,9 +129,14 @@
     "works": "Notifications are working.",
     "failed": "Couldn't send a notification — {{error}}",
     "title": "Notifications",
-    "hint": "A system notification when a message arrives in the inbox, while Envelope isn't in the foreground.",
+    "hint": "A system notification when a message arrives in the inbox, while Envelope isn't in the foreground. Your system's focus modes apply too.",
     "notify": "Notify about new messages",
-    "test": "Send a test notification"
+    "test": "Send a test notification",
+    "focus": "Priority messages only",
+    "focusHint": "Newsletters and automated notifications arrive silently.",
+    "quiet": "Quiet hours, every day",
+    "from": "From",
+    "to": "to"
   },
   "appearance": {
     "theme": "Theme",

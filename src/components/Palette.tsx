@@ -1,5 +1,5 @@
 import { Command } from "cmdk";
-import { Bot, Download, Folder, FolderInput, Forward, HardDrive, Inbox, Keyboard, Lock, Mail, MailOpen, Monitor, Moon, PenSquare, Pin, RefreshCw, Reply, ReplyAll, Search, Settings, Star, Sun, Tag, Trash2, Undo2 } from "lucide-react";
+import { BellOff, Bot, Download, Folder, FolderInput, Forward, HardDrive, Inbox, Keyboard, Lock, Mail, MailOpen, Monitor, Moon, PenSquare, Pin, RefreshCw, Reply, ReplyAll, Search, Settings, Star, Sun, Tag, Trash2, Undo2 } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { useState } from "react";
 import type { FolderRow } from "@/lib/api";
@@ -9,6 +9,7 @@ import { DESTINATIONS, destinationsFor, isPurgeView, labelAccounts, labelTargets
 import { Kbd } from "./ui/primitives";
 import { keys, settingsLabel } from "@/lib/platform";
 import { t as tr } from "@/lib/i18n";
+import { dndChoices } from "./DndMenu";
 
 type Icon = ComponentType<{ size?: number }>;
 
@@ -112,6 +113,7 @@ export function Palette() {
           {s.lock && s.lock.method !== "off" && <Item icon={Lock} onSelect={run(() => void s.lockNow())}>{tr("sidebar:lock")}</Item>}
           <Item icon={Undo2} hint={["Z"]} onSelect={run(() => void useComposer.getState().undoSend())}>{tr("shortcuts:undoSend")}</Item>
           <Item icon={RefreshCw} onSelect={run(() => s.accounts.forEach((a) => void s.backend.syncNow(a.id)))}>{tr("palette:syncNow")}</Item>
+          {s.notify.enabled && dndChoices(s.notify).map((c) => <Item key={c.label} icon={BellOff} onSelect={run(() => s.setNotify({ dnd: c.dnd() }))}>{c.label}</Item>)}
           <Item icon={Download} onSelect={run(() => s.setImportOpen(true))}>{tr("sidebar:import")}</Item>
           <Item icon={Bot} onSelect={run(() => s.openSettings("agent"))}>{tr("palette:agent")}</Item>
           <Item icon={Settings} hint={keys("mod+,")} onSelect={run(() => s.openSettings("accounts"))}>{settingsLabel()}</Item>

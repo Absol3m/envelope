@@ -9,4 +9,8 @@ fresh: Array<FreshMail>,
 /**
  * Nombre total de ces messages (au-delà du plafond de `fresh`).
  */
-freshTotal: number, };
+freshTotal: number, 
+/**
+ * Parmi eux, ceux de la catégorie « Prioritaires » (zone de focus : seuls ceux-là notifient).
+ */
+freshPriority: number, };

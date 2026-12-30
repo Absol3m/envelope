@@ -1,5 +1,5 @@
 import { t } from "./i18n";
-import { fileSize, fullDateTime, longDay, weekdayTimeOf } from "./format";
+import { atHour, fileSize, fullDateTime, longDay, weekdayTimeOf } from "./format";
 import { sanitizeFragment } from "./sanitize";
 import { isEmail, sameAddr } from "./utils";
 import type { Account, Addr, DetailMessage, DraftData, OutgoingMessage, SharedLink, ThreadDetail } from "./api";
@@ -299,7 +299,7 @@ const toRecipient = (a: Addr): Recipient => ({ address: a.address, name: a.name 
 
 /** Heures proposées par « Envoyer plus tard » (le lundi n'est pas répété quand demain en est un). */
 export function scheduleOptions(now: Date): { label: string; at: Date }[] {
-  const at = (days: number, hour: number) => { const d = new Date(now); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d; };
+  const at = (days: number, hour: number) => atHour(now, days, hour);
   const fmt = weekdayTimeOf;
   const out = [{ label: t("composer:inOneHour"), at: new Date(now.getTime() + 3600_000) }, { label: t("composer:tomorrowMorning", { when: fmt(at(1, 8)) }), at: at(1, 8) }];
   const toMonday = (8 - now.getDay()) % 7 || 7;
@@ -309,12 +309,7 @@ export function scheduleOptions(now: Date): { label: string; at: Date }[] {
 
 /** Délais proposés par « Me relancer si pas de réponse » (à 8 h). */
 export function followupOptions(now: Date): { label: string; at: Date }[] {
-  return [3, 7, 14].map((days) => {
-    const at = new Date(now);
-    at.setDate(at.getDate() + days);
-    at.setHours(8, 0, 0, 0);
-    return { label: days === 7 ? t("composer:inOneWeek") : t("composer:inDays", { count: days }), at };
-  });
+  return [3, 7, 14].map((days) => ({ label: days === 7 ? t("composer:inOneWeek") : t("composer:inDays", { count: days }), at: atHour(now, days, 8) }));
 }
 
 /** « Nom <adresse> », ou l'adresse seule. */

@@ -37,7 +37,7 @@ describe("verrouillage", () => {
   });
 
   it("la notification d'un message n'affiche ni expéditeur ni objet quand l'application est verrouillée", () => {
-    const p = { freshTotal: 1, fresh: [{ from: "Alice <a@x.fr>", subject: "Salaire" }] };
+    const p = { freshTotal: 1, fresh: [{ from: "Alice <a@x.fr>", subject: "Salaire", priority: true }] };
     expect(notificationText(p)).toEqual({ title: "Alice <a@x.fr>", body: "Salaire" });
     const hidden = notificationText(p, true)!;
     expect(JSON.stringify(hidden)).not.toMatch(/Alice|Salaire/);

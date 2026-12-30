@@ -3,6 +3,9 @@ import { locale, t } from "./i18n";
 
 const DAY = 86_400_000;
 
+/** `hour` h pile, `days` jours après `now` (heure locale) : créneaux « demain 8 h », « lundi 8 h »… */
+export const atHour = (now: Date, days: number, hour: number) => { const d = new Date(now); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d; };
+
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
 /** Formateurs `Intl` de la langue active, gardés par langue et par options (leur construction est coûteuse). */

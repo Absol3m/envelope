@@ -3,5 +3,16 @@
   "newMessages_other": "{{count}} new messages",
   "denied": "permission denied by the system",
   "withOthers_one": "{{names}} and {{count}} other",
-  "withOthers_other": "{{names}} and {{count}} others"
+  "withOthers_other": "{{names}} and {{count}} others",
+  "dnd": {
+    "title": "Do not disturb",
+    "until": "Notifications paused until {{when}}",
+    "untilOff": "Notifications paused until you turn them back on",
+    "quiet": "Quiet hours: notifications paused",
+    "resume": "Resume notifications",
+    "hour": "Pause notifications for 1 hour",
+    "morning": "Pause notifications until tomorrow morning",
+    "forever": "Pause notifications until I turn them back on",
+    "settings": "Notification settings…"
+  }
 }

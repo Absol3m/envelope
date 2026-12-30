@@ -14,6 +14,7 @@ import { installUpdate, useUpdate } from "@/lib/update";
 import { btnPrimary, IconButton, menuContentCls, menuItemCls, Spinner, Tip } from "./ui/primitives";
 import { t } from "@/lib/i18n";
 import { describeStored } from "@/lib/backendError";
+import { DndIndicator } from "./DndMenu";
 
 type Icon = NavItemData["icon"];
 
@@ -317,6 +318,7 @@ export function Sidebar() {
           )}
         </div>
         <DiskEncryptionBadge />
+        <DndIndicator />
         <IconButton label={t("sidebar:sync")} tooltipSide="top" onClick={() => accounts.forEach((a) => void backend.syncNow(a.id))}>
           <RefreshCw size={15} />
         </IconButton>

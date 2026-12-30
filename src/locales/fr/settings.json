@@ -129,9 +129,14 @@
     "works": "Les notifications fonctionnent.",
     "failed": "Notification impossible — {{error}}",
     "title": "Notifications",
-    "hint": "Une notification du système à l'arrivée d'un message dans la boîte de réception, quand Envelope n'est pas au premier plan.",
+    "hint": "Une notification du système à l'arrivée d'un message dans la boîte de réception, quand Envelope n'est pas au premier plan. Les modes de concentration du système s'appliquent aussi.",
     "notify": "Notifier les nouveaux messages",
-    "test": "Envoyer une notification de test"
+    "test": "Envoyer une notification de test",
+    "focus": "Messages prioritaires seulement",
+    "focusHint": "Les lettres d'information et les notifications automatiques arrivent sans bruit.",
+    "quiet": "Heures calmes, chaque jour",
+    "from": "De",
+    "to": "à"
   },
   "appearance": {
     "theme": "Thème",

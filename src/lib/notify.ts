@@ -1,13 +1,73 @@
 import { pref } from "./pref";
 import { t } from "./i18n";
+import { atHour } from "./format";
 
 import type { SyncedPayload } from "./bindings/SyncedPayload";
 
 /** Événement de synchro (aperçus de nouveaux messages : contenu non fiable, texte brut) : généré depuis Rust. */
 export type { SyncedPayload };
 
-export const notificationsEnabled = () => pref.get("notifications", "on") === "on";
-export const setNotificationsEnabled = (on: boolean) => pref.set("notifications", on ? "on" : "off");
+// Ne pas déranger et zone de focus. Les modes du système (Concentration sur macOS, Assistant de concentration sur
+// Windows) s'appliquent déjà à nos notifications, envoyées par le plugin officiel : ici, ce que le système ne sait pas
+// (pause propre à Envelope, catégorie « Prioritaires » des messages). Réglages gardés dans le store (`notify`).
+
+/** Heures calmes, chaque jour (`HH:MM`) ; la plage peut passer minuit. */
+export type QuietHours = { on: boolean; from: string; to: string };
+export type NotifyPrefs = {
+  enabled: boolean;
+  /** Fin de la pause (millisecondes), `Infinity` jusqu'à réactivation, `null` sans pause. */
+  dnd: number | null;
+  quiet: QuietHours;
+  /** Zone de focus : seuls les messages « Prioritaires » notifient. */
+  focus: boolean;
+};
+export type NotifyScope = "none" | "priority" | "all";
+
+export function loadNotifyPrefs(): NotifyPrefs {
+  const dnd = pref.get<string>("notify.dnd", "");
+  let quiet: QuietHours = { on: false, from: "22:00", to: "07:00" };
+  try {
+    quiet = { ...quiet, ...JSON.parse(pref.get("notify.quiet", "{}")) };
+  } catch { /* réglage illisible : valeurs par défaut */ }
+  return {
+    enabled: pref.get<string>("notifications", "on") === "on",
+    dnd: dnd === "forever" ? Infinity : Number(dnd) || null,
+    quiet,
+    focus: pref.get<string>("notify.focus", "off") === "on",
+  };
+}
+export function saveNotifyPrefs(p: NotifyPrefs) {
+  pref.set("notifications", p.enabled ? "on" : "off");
+  pref.set("notify.dnd", p.dnd === null ? "" : p.dnd === Infinity ? "forever" : String(p.dnd));
+  pref.set("notify.quiet", JSON.stringify(p.quiet));
+  pref.set("notify.focus", p.focus ? "on" : "off");
+}
+
+/** Pause en cours (fin, ou `Infinity`) ; `null` si aucune ou déjà finie. */
+export const dndUntil = (p: NotifyPrefs, now = Date.now()) => (p.dnd !== null && p.dnd > now ? p.dnd : null);
+
+/** Prochain 8 h du matin (« jusqu'à demain matin ») ; 8 h aujourd'hui s'il n'est pas encore passé. */
+export function nextMorning(now = new Date()): number {
+  const today = atHour(now, 0, 8).getTime();
+  return today > now.getTime() ? today : atHour(now, 1, 8).getTime();
+}
+
+const minutes = (hhmm: string) => {
+  const m = /^(\d{2}):(\d{2})$/.exec(hhmm);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+export function inQuietHours(q: QuietHours, now = new Date()): boolean {
+  const from = minutes(q.from), to = minutes(q.to);
+  if (!q.on || from === null || to === null || from === to) return false;
+  const m = now.getHours() * 60 + now.getMinutes();
+  return from < to ? m >= from && m < to : m >= from || m < to;
+}
+
+/** Ce qui peut notifier maintenant : rien (désactivé, pause, heures calmes), les prioritaires, ou tout. */
+export function notifyScope(p: NotifyPrefs, now = new Date()): NotifyScope {
+  if (!p.enabled || dndUntil(p, now.getTime()) !== null || inQuietHours(p.quiet, now)) return "none";
+  return p.focus ? "priority" : "all";
+}
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
@@ -33,10 +93,17 @@ export async function sendNative(msg: { title: string; body: string }) {
   sendNotification(msg);
 }
 
-/** Nouveau message : notification seulement si l'application n'est pas au premier plan. */
-export async function notifyNewMail(p: SyncedPayload, locked = false) {
-  const msg = notificationText(p, locked);
-  if (!msg || !notificationsEnabled() || document.hasFocus()) return;
+/** Messages à notifier selon la portée : zone de focus, les prioritaires et leur total (les aperçus sont plafonnés). */
+export const inScope = (p: SyncedPayload, scope: NotifyScope): Pick<SyncedPayload, "fresh" | "freshTotal"> =>
+  scope === "priority" ? { fresh: p.fresh.filter((m) => m.priority), freshTotal: p.freshPriority } : p;
+
+/** Nouveau message : notification seulement si l'application n'est pas au premier plan, et selon les réglages
+ *  (pause, heures calmes, zone de focus : les prioritaires seulement). */
+export async function notifyNewMail(p: SyncedPayload, prefs: NotifyPrefs, locked = false) {
+  const scope = notifyScope(prefs);
+  if (scope === "none" || document.hasFocus()) return;
+  const msg = notificationText(inScope(p, scope), locked);
+  if (!msg) return;
   try {
     await sendNative(msg);
   } catch (e) {

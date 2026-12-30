@@ -10,7 +10,8 @@ import { relativeTime } from "@/lib/format";
 import { serverFilesSent } from "@/lib/views";
 import { serverDraftsEnabled, setServerDrafts } from "@/lib/composer";
 import { customName, FREE_FONTS, type FontPref } from "@/lib/font";
-import { notificationsEnabled, sendNative, setNotificationsEnabled } from "@/lib/notify";
+import { sendNative } from "@/lib/notify";
+import { DndMenu, dndStatus, useMinute } from "./DndMenu";
 import { autoUpdateEnabled, checkForUpdate, installUpdate, setAutoUpdateEnabled, useUpdate } from "@/lib/update";
 import { useShallow } from "zustand/react/shallow";
 import { useMail, type SettingsTab } from "@/lib/store";
@@ -523,8 +524,10 @@ function LockSection() {
 }
 
 function NotificationsSection() {
-  const [on, setOn] = useState(notificationsEnabled);
-  const toast = useMail((s) => s.toast);
+  const { notify, setNotify, toast } = useMail(useShallow((s) => ({ notify: s.notify, setNotify: s.setNotify, toast: s.toast })));
+  const { enabled: on, quiet } = notify;
+  const status = dndStatus(notify, useMinute());
+  const setQuiet = (patch: Partial<typeof quiet>) => setNotify({ quiet: { ...quiet, ...patch } });
   const test = async () => {
     try {
       await sendNative({ title: "Envelope", body: tr("settings:notifications.works") });
@@ -536,8 +539,33 @@ function NotificationsSection() {
     <Section title={tr("settings:notifications.title")} hint={tr("settings:notifications.hint")}>
       <label className="flex max-w-[420px] items-center gap-3 text-[13px]">
         <span className="flex-1">{tr("settings:notifications.notify")}</span>
-        <Switch checked={on} onChange={(v) => { setOn(v); setNotificationsEnabled(v); }} label={tr("settings:notifications.notify")} />
+        <Switch checked={on} onChange={(enabled) => setNotify({ enabled })} label={tr("settings:notifications.notify")} />
       </label>
+      <label className="mt-3 flex max-w-[420px] items-center gap-3 text-[13px]">
+        <span className="flex-1">
+          {tr("settings:notifications.focus")}
+          <span className="block text-[12px] text-muted">{tr("settings:notifications.focusHint")}</span>
+        </span>
+        <Switch checked={notify.focus} onChange={(focus) => setNotify({ focus })} disabled={!on} label={tr("settings:notifications.focus")} />
+      </label>
+      <label className="mt-3 flex max-w-[420px] items-center gap-3 text-[13px]">
+        <span className="flex-1">{tr("settings:notifications.quiet")}</span>
+        <Switch checked={quiet.on} onChange={(v) => setQuiet({ on: v })} disabled={!on} label={tr("settings:notifications.quiet")} />
+      </label>
+      {quiet.on && (
+        <div className="mt-2 flex max-w-[420px] items-center gap-2 text-[13px]">
+          <span className="text-muted">{tr("settings:notifications.from")}</span>
+          <input type="time" required aria-label={tr("settings:notifications.from")} value={quiet.from} onChange={(e) => e.target.value && setQuiet({ from: e.target.value })} className={cn(inputCls, "w-[110px]")} />
+          <span className="text-muted">{tr("settings:notifications.to")}</span>
+          <input type="time" required aria-label={tr("settings:notifications.to")} value={quiet.to} onChange={(e) => e.target.value && setQuiet({ to: e.target.value })} className={cn(inputCls, "w-[110px]")} />
+        </div>
+      )}
+      {on && (
+        <div className="mt-3 flex max-w-[420px] items-center gap-3 text-[12.5px] text-muted">
+          <span className="flex-1">{status}</span>
+          <DndMenu status={status} trigger={<button className={cn(btnGhost, "h-7 px-2.5 text-[12px]")}>{tr("notify:dnd.title")}…</button>} />
+        </div>
+      )}
       <button className="press mt-3 h-8 rounded-lg border border-border bg-bg px-3 text-[12.5px] font-medium hover:bg-hover" onClick={() => void test()}>{tr("settings:notifications.test")}</button>
     </Section>
   );

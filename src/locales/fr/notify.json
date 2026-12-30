@@ -3,5 +3,16 @@
   "newMessages_other": "{{count}} nouveaux messages",
   "denied": "autorisation refusée par le système",
   "withOthers_one": "{{names}} et {{count}} autre",
-  "withOthers_other": "{{names}} et {{count}} autres"
+  "withOthers_other": "{{names}} et {{count}} autres",
+  "dnd": {
+    "title": "Ne pas déranger",
+    "until": "Notifications en pause jusqu'à {{when}}",
+    "untilOff": "Notifications en pause jusqu'à leur réactivation",
+    "quiet": "Heures calmes : notifications en pause",
+    "resume": "Reprendre les notifications",
+    "hour": "Suspendre les notifications une heure",
+    "morning": "Suspendre les notifications jusqu'à demain matin",
+    "forever": "Suspendre les notifications jusqu'à leur réactivation",
+    "settings": "Réglages des notifications…"
+  }
 }

@@ -355,6 +355,7 @@ impl Pass<'_> {
                     list.push(FreshMail {
                         from: stored.from,
                         subject: stored.subject,
+                        priority: stored.priority,
                         thread_id: stored.thread_id,
                     });
                 }

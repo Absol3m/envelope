@@ -50,7 +50,7 @@ export default function App() {
       unlisten.push(listen<SyncedPayload>("mail:synced", (e) => {
         const locked = isLocked();
         if (!locked) void useMail.getState().reload({ silent: true }); // verrouillé, le moteur refuserait
-        void notifyNewMail(e.payload, locked);
+        void notifyNewMail(e.payload, useMail.getState().notify, locked);
       }));
       // Message envoyé, aussitôt montré dans « Envoyés » (avant que le serveur n'ait la copie).
       unlisten.push(listen("sent-copy:shown", () => {

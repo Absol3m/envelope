@@ -3,6 +3,7 @@ import { shallow } from "zustand/shallow";
 import { parseColors, parseTheme, renderAppearance, type ColorsPref, type ThemePref } from "./theme";
 import { applyFont, savedFont, type FontPref } from "./font";
 import { pref } from "./pref";
+import { loadNotifyPrefs, saveNotifyPrefs, type NotifyPrefs } from "./notify";
 import { demoBackend } from "./mock";
 import { isTauri, tauriBackend, type Account, type Backend, type FolderRow, type LockStatus, type ReminderKind, type ScheduledSend, type ThreadDetail, type ThreadQuery, type ThreadSummary } from "./api";
 import type { Category } from "./categories";
@@ -83,6 +84,8 @@ interface State {
   font: FontPref;
   previews: boolean;
   expandThreads: boolean;
+  /** Notifications : activées, pause, heures calmes, zone de focus. */
+  notify: NotifyPrefs;
 
   init(): Promise<void>;
   enterDemo(): Promise<void>;
@@ -139,6 +142,7 @@ interface State {
   setFont(f: FontPref): void;
   setPreviews(p: boolean): void;
   setExpandThreads(on: boolean): void;
+  setNotify(patch: Partial<NotifyPrefs>): void;
 }
 
 let toastSeq = 0;
@@ -356,6 +360,7 @@ export const useMail = create<State>((set, get) => {
     font: savedFont(),
     previews: pref.get("previews", "on") === "on",
     expandThreads: pref.get("expandThreads", "on") === "on",
+    notify: loadNotifyPrefs(),
 
     async init() {
       if (!isTauri()) return get().enterDemo(); // aperçu navigateur : boîte de démonstration
@@ -688,6 +693,11 @@ export const useMail = create<State>((set, get) => {
     setExpandThreads(expandThreads) {
       pref.set("expandThreads", expandThreads ? "on" : "off");
       set({ expandThreads });
+    },
+    setNotify(patch) {
+      const notify = { ...get().notify, ...patch };
+      saveNotifyPrefs(notify);
+      set({ notify });
     },
   };
 });
