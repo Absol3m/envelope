@@ -10,7 +10,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use base64::{engine::general_purpose::STANDARD, Engine};
 use envelope_core::role::FolderRole;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use reqwest::header::{HeaderValue, AUTHORIZATION, CONTENT_TYPE};
@@ -28,6 +27,8 @@ use crate::mail::smtp::Sealed;
 const CORE: &str = "urn:ietf:params:jmap:core";
 const MAIL: &str = "urn:ietf:params:jmap:mail";
 const SUBMISSION: &str = "urn:ietf:params:jmap:submission";
+/// JMAP Contacts (RFC 9610).
+const CONTACTS: &str = "urn:ietf:params:jmap:contacts";
 
 /// Délai d'une requête : un téléchargement de message volumineux reste sous ce plafond.
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -48,6 +49,8 @@ struct Session {
     max_get: usize,
     max_set: usize,
     submission: bool,
+    /// Compte des contacts (RFC 9610), si le serveur en a un.
+    contacts: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -188,23 +191,14 @@ pub struct Client {
 /// Valeur de l'en-tête `Authorization` : jeton (`Bearer`) ou identifiant et mot de passe (`Basic`). Marquée sensible :
 /// jamais écrite dans un journal de reqwest.
 fn authorization(account: &Account, cred: &Credential) -> Result<HeaderValue> {
-    let text = match cred {
-        Credential::OAuth { access_token, .. } => format!("Bearer {access_token}"),
-        Credential::Password { password, .. } if account.jmap_bearer => {
-            format!("Bearer {password}")
-        }
-        Credential::Password { user, password } => {
-            format!("Basic {}", STANDARD.encode(format!("{user}:{password}")))
-        }
-    };
-    let mut value = HeaderValue::from_str(&text).map_err(|_| {
-        AppError::Invalid(msg!(
-            "jmap.bad_credentials",
-            "these credentials can't be sent to a JMAP server"
-        ))
-    })?;
-    value.set_sensitive(true);
-    Ok(value)
+    crate::dav::Auth::from_mail(account, cred.clone(), None)
+        .header()
+        .map_err(|_| {
+            AppError::Invalid(msg!(
+                "jmap.bad_credentials",
+                "these credentials can't be sent to a JMAP server"
+            ))
+        })
 }
 
 /// Adresse sûre ou erreur (le serveur désigne lui-même ses adresses d'API, de téléchargement et de dépôt).
@@ -321,6 +315,14 @@ impl Client {
         Self::connect(account, cred, true).await
     }
 
+    /// `open_fresh` pour ce compte de courrier enregistré (identifiants relus du trousseau).
+    pub async fn open_account(db: &sqlx::SqlitePool, account_id: &str) -> Result<(Account, Self)> {
+        let account = super::account::get(db, account_id).await?;
+        let cred = super::account::resolve_credential(&account).await?;
+        let client = Self::open_fresh(&account, &cred).await?;
+        Ok((account, client))
+    }
+
     async fn connect(account: &Account, cred: &Credential, fresh: bool) -> Result<Self> {
         let url = account.jmap_url.as_deref().ok_or_else(|| {
             AppError::Invalid(msg!(
@@ -404,6 +406,7 @@ impl Client {
             max_get: limit("maxObjectsInGet"),
             max_set: limit("maxObjectsInSet"),
             submission: res.capabilities.contains_key(SUBMISSION),
+            contacts: res.primary_accounts.get(CONTACTS).cloned(),
         })
     }
 
@@ -424,6 +427,12 @@ impl Client {
             .any(|(m, _)| m.starts_with("EmailSubmission/") || m.starts_with("Identity/"))
         {
             using.push(SUBMISSION);
+        }
+        if calls
+            .iter()
+            .any(|(m, _)| m.starts_with("AddressBook/") || m.starts_with("ContactCard/"))
+        {
+            using.push(CONTACTS);
         }
         let method_calls: Vec<Value> = calls
             .into_iter()
@@ -463,9 +472,35 @@ impl Client {
         Ok(out.method_responses)
     }
 
+    /// Le serveur a-t-il des contacts (RFC 9610) pour ce compte ?
+    pub fn has_contacts(&self) -> bool {
+        self.session.contacts.is_some()
+    }
+
+    /// Lots au plus par `*/get` et `*/set`, selon le serveur.
+    pub fn limits(&self) -> (usize, usize) {
+        (self.session.max_get, self.session.max_set)
+    }
+
+    /// Un appel JMAP Contacts, dans le compte des contacts ; rend ses arguments de réponse.
+    pub async fn contacts(&self, method: &str, mut args: Value) -> Result<Value> {
+        let account = self.session.contacts.as_deref().ok_or_else(|| {
+            AppError::Invalid(msg!(
+                "jmap.no_contacts",
+                "this JMAP server offers no contacts"
+            ))
+        })?;
+        args["accountId"] = json!(account);
+        self.one(method, args).await
+    }
+
     /// Un seul appel ; rend ses arguments de réponse.
     async fn call(&self, method: &str, mut args: Value) -> Result<Value> {
         args["accountId"] = json!(self.session.account);
+        self.one(method, args).await
+    }
+
+    async fn one(&self, method: &str, args: Value) -> Result<Value> {
         self.request(vec![(method, args)])
             .await?
             .into_iter()
@@ -872,7 +907,7 @@ pub fn session_url(email: &str, given: Option<&str>) -> Result<Url> {
 }
 
 /// Client HTTP de JMAP, un pour tout le processus (comme `share` et `oauth`) ; certificats vérifiés par le système.
-fn http_client() -> Result<&'static reqwest::Client> {
+pub(crate) fn http_client() -> Result<&'static reqwest::Client> {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     if let Some(c) = CLIENT.get() {
         return Ok(c);

@@ -1,15 +1,17 @@
 // Carnet de contacts de la boîte de démonstration : mêmes règles que le moteur (`src-tauri/src/address_book`), en
 // mémoire. Les noms et adresses reprennent les correspondants de la démo ; les textes viennent de `demo.json › contacts`.
-import type { AddressBook, Backend, Contact, ContactDraft, ContactFields, ContactSummary, GroupSuggestion, Labeled } from "./api";
+import type { AddressBook, Backend, Contact, ContactDraft, ContactFields, ContactSummary, GroupSuggestion, Labeled, SyncAccount, SyncKind } from "./api";
 import { DEFAULT_BOOK, emptyFields } from "./contactFields";
 import { t } from "./i18n";
 
 const c = (key: string) => t(`demo:contacts.${key}`);
 const delay = <V>(v: V, ms = 80) => new Promise<V>((r) => setTimeout(() => r(v), ms));
 
-const BOOKS: AddressBook[] = [{ id: DEFAULT_BOOK, accountId: null, name: null, readOnly: false, count: 0 }];
+const BOOKS: AddressBook[] = [{ id: DEFAULT_BOOK, syncAccountId: null, name: null, readOnly: false, count: 0 }];
 const CARDS: (Contact & { uid: string; members: string[] })[] = [];
 let nextId = 1;
+/** Comptes de synchro ajoutés dans la démo : un carnet vide chacun, rien ne part sur le réseau. */
+const ACCOUNTS: SyncAccount[] = [];
 
 const fields = (over: Partial<ContactFields>): ContactFields => ({ ...emptyFields(), ...over });
 const mail = (value: string, label: Labeled["label"] = "work", pref = false): Labeled => ({ value, label, pref });
@@ -135,9 +137,16 @@ function merge(ids: number[]): Contact {
   return full(keep);
 }
 
-export const demoContacts: Pick<Backend, "addressBooks" | "createAddressBook" | "renameAddressBook" | "deleteAddressBook" | "listContacts" | "contactGroups" | "getContact" | "contactByEmail" | "saveContact" | "deleteContacts" | "mergeContacts" | "duplicateContacts" | "suggestGroups" | "importVcards" | "exportVcards" | "pickContactPhoto" | "removeContactPhoto" | "contactPhotoSrc"> = {
+function addAccount(kind: SyncKind, label: string, mailAccountId: string | null = null): Promise<SyncAccount> {
+  const a: SyncAccount = { id: `sync-${ACCOUNTS.length + 1}`, kind, label, url: null, username: null, mailAccountId, lastSyncAt: new Date().toISOString(), syncError: null };
+  ACCOUNTS.push(a);
+  BOOKS.push({ id: Math.max(...BOOKS.map((b) => b.id)) + 1, syncAccountId: a.id, name: c("remoteBook"), readOnly: false, count: 0 });
+  return delay(a, 400);
+}
+
+export const demoContacts: Pick<Backend, "addressBooks" | "createAddressBook" | "renameAddressBook" | "deleteAddressBook" | "listContacts" | "contactGroups" | "getContact" | "contactByEmail" | "saveContact" | "deleteContacts" | "mergeContacts" | "duplicateContacts" | "suggestGroups" | "importVcards" | "exportVcards" | "pickContactPhoto" | "removeContactPhoto" | "contactPhotoSrc" | "syncAccounts" | "addDavAccount" | "addOauthSyncAccount" | "addJmapSyncAccount" | "removeSyncAccount" | "syncContacts"> = {
   addressBooks: () => { seed(); return delay(BOOKS.map((b) => ({ ...b, count: CARDS.filter((x) => x.bookId === b.id && !x.group).length }))); },
-  createAddressBook: (name) => { const id = Math.max(...BOOKS.map((b) => b.id)) + 1; BOOKS.push({ id, accountId: null, name: name.trim(), readOnly: false, count: 0 }); return delay(id); },
+  createAddressBook: (name) => { const id = Math.max(...BOOKS.map((b) => b.id)) + 1; BOOKS.push({ id, syncAccountId: null, name: name.trim(), readOnly: false, count: 0 }); return delay(id); },
   renameAddressBook: (id, name) => { const b = BOOKS.find((x) => x.id === id); if (b) b.name = name.trim(); return delay(undefined); },
   deleteAddressBook: (id) => {
     if (id === DEFAULT_BOOK) return Promise.reject(new Error(t("errors:rust.contacts.default_book")));
@@ -173,6 +182,22 @@ export const demoContacts: Pick<Backend, "addressBooks" | "createAddressBook" | 
   pickContactPhoto: () => Promise.resolve(null),
   removeContactPhoto: (id) => { const x = find(id); x.hasPhoto = false; touch(x); return delay(full(x)); },
   contactPhotoSrc: (c) => (c.hasPhoto ? PHOTO : null),
+  syncAccounts: () => delay(ACCOUNTS.map((a) => ({ ...a }))),
+  addDavAccount: (url, username) => addAccount("dav", `${username} (${url.replace(/^\w+:\/\//, "").split("/")[0]})`),
+  addOauthSyncAccount: (kind) => addAccount(kind, kind === "google" ? "camille@gmail.com" : "camille@outlook.com"),
+  addJmapSyncAccount: (mailAccountId) => addAccount("jmap", mailAccountId, mailAccountId),
+  removeSyncAccount: (id) => {
+    ACCOUNTS.splice(ACCOUNTS.findIndex((a) => a.id === id), 1);
+    for (const b of BOOKS.filter((x) => x.syncAccountId === id)) {
+      remove(CARDS.filter((x) => x.bookId === b.id).map((x) => x.id));
+      BOOKS.splice(BOOKS.indexOf(b), 1);
+    }
+    return delay(undefined);
+  },
+  syncContacts: (id) => {
+    for (const a of ACCOUNTS.filter((x) => id === null || x.id === id)) a.lastSyncAt = new Date().toISOString();
+    return delay(undefined, 300);
+  },
 };
 
 /** Adresses des fiches de la démo (suggestions de destinataires : les fiches d'abord, comme le moteur). */

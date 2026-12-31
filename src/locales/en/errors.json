@@ -246,7 +246,8 @@
       "submission_refused": "The JMAP server refused to send the message: {{detail}}",
       "unexpected": "Unexpected answer from the JMAP server",
       "unknown_mailbox": "This folder isn't known to the JMAP server",
-      "unreachable": "The JMAP server can't be reached: {{detail}}"
+      "unreachable": "The JMAP server can't be reached: {{detail}}",
+      "no_contacts": "This JMAP server offers no contacts."
     },
     "net": {
       "unreachable": "The server {{host}} can't be reached: {{detail}}"
@@ -266,6 +267,26 @@
       "file_too_large": "This contacts file is too large (64 MB at most)",
       "photo_too_large": "This photo is too large (2 MB at most)",
       "photo_format": "Choose a JPEG, PNG, GIF or WebP image"
+    },
+    "dav": {
+      "bad_credentials": "These credentials can't be sent to the server.",
+      "insecure_url": "The server address must use HTTPS: {{url}}",
+      "unreachable": "The server can't be reached: {{detail}}",
+      "refused": "The server refused the credentials.",
+      "failed": "The server answered with an error: {{detail}}",
+      "no_address_book": "No address book was found on this server."
+    },
+    "sync": {
+      "not_found": "Sync account not found.",
+      "duplicate": "This account is already synchronized.",
+      "kind": "Unsupported account kind.",
+      "no_url": "This account has no server address.",
+      "password": "A password is required."
+    },
+    "graph": {
+      "refused": "Microsoft refused access to the contacts.",
+      "http": "Microsoft Graph answered {{status}}.",
+      "too_many_pages": "Too many contacts to read at once."
     }
   },
   "load": "Couldn't load",

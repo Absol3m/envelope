@@ -70,7 +70,7 @@ pub struct Rule {
 impl Rule {
     /// Active et visant ce compte (ou tous) : même sélection pour l'application locale et le script Sieve.
     pub fn applies_to(&self, account_id: &str) -> bool {
-        self.enabled && self.account_id.as_deref().map_or(true, |a| a == account_id)
+        self.enabled && self.account_id.as_deref().is_none_or(|a| a == account_id)
     }
 }
 

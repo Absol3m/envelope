@@ -223,7 +223,7 @@ impl Ctx {
         let locked = self
             .app
             .try_state::<crate::lock::Lock>()
-            .map_or(true, |l| l.is_locked());
+            .is_none_or(|l| l.is_locked());
         let _ = self.app.emit(
             "mail:synced",
             SyncedPayload {

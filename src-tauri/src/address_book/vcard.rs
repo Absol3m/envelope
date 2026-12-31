@@ -129,10 +129,11 @@ pub fn parse_all(text: &str, max: usize) -> Vec<VCard> {
     out
 }
 
-pub fn new_card(uid: &str) -> VCard {
+/// Fiche vide. vCard 3.0 pour un carnet distant (Google et Apple n'acceptent qu'elle), 4.0 sur cet appareil.
+pub fn new_card(uid: &str, v3: bool) -> VCard {
     VCard {
         entries: vec![
-            VCardEntry::new(P::Version).with_value("4.0".to_string()),
+            VCardEntry::new(P::Version).with_value(if v3 { "3.0" } else { "4.0" }.to_string()),
             VCardEntry::new(P::Uid).with_value(uid.to_string()),
         ],
     }
@@ -630,7 +631,7 @@ NOTE:Ligne1\\nLigne2\\, ok\r\nPHOTO;ENCODING=b;TYPE=JPEG:/9j/4AAQ\r\nX-SOCIALPRO
 
     #[test]
     fn nouvelle_fiche_en_4() {
-        let mut card = new_card("abc");
+        let mut card = new_card("abc", false);
         let f = ContactFields {
             given: "Ada".into(),
             family: "Lovelace".into(),

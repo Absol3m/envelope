@@ -17,6 +17,8 @@ import { useMail } from "@/lib/store";
 import { dragRegion } from "@/lib/platform";
 import { t as tr } from "@/lib/i18n";
 import { describeStored } from "@/lib/backendError";
+import { loadContactsStore } from "@/lib/lazy";
+import { invalidateSenderCards } from "@/lib/senderCards";
 
 /** Application verrouillée : le moteur refuserait toute lecture, les écouteurs d'événements s'abstiennent. */
 const isLocked = () => useMail.getState().lock?.locked === true;
@@ -67,6 +69,11 @@ export default function App() {
         useMail.getState().toast({ message: tr("common:actionDropped", { error: describeStored(e.payload.error) }), tone: "error", duration: 8000 });
       }));
       unlisten.push(listen("mail:status", () => { if (!isLocked()) void useMail.getState().refreshAccounts(); }));
+      // Synchro des carnets terminée : fiches des expéditeurs oubliées, carnet relu s'il est affiché.
+      unlisten.push(listen("contacts:changed", () => {
+        invalidateSenderCards();
+        if (!isLocked() && useMail.getState().module === "contacts") void loadContactsStore().then((m) => m.useContacts.getState().refresh());
+      }));
       unlisten.push(listen<number>("reminders:fired", (e) => {
         if (isLocked()) return;
         const { toast, reload } = useMail.getState();

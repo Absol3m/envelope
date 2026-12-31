@@ -246,7 +246,8 @@
       "submission_refused": "Le serveur JMAP a refusé d'envoyer le message : {{detail}}",
       "unexpected": "Réponse inattendue du serveur JMAP",
       "unknown_mailbox": "Ce dossier est inconnu du serveur JMAP",
-      "unreachable": "Le serveur JMAP est injoignable : {{detail}}"
+      "unreachable": "Le serveur JMAP est injoignable : {{detail}}",
+      "no_contacts": "Ce serveur JMAP ne propose pas de contacts."
     },
     "net": {
       "unreachable": "Le serveur {{host}} est injoignable : {{detail}}"
@@ -266,6 +267,26 @@
       "file_too_large": "Ce fichier de contacts est trop volumineux (64 Mo au plus)",
       "photo_too_large": "Cette photo est trop volumineuse (2 Mo au plus)",
       "photo_format": "Choisissez une image JPEG, PNG, GIF ou WebP"
+    },
+    "dav": {
+      "bad_credentials": "Ces identifiants ne peuvent pas être envoyés au serveur.",
+      "insecure_url": "L'adresse du serveur doit être en HTTPS : {{url}}",
+      "unreachable": "Le serveur est injoignable : {{detail}}",
+      "refused": "Le serveur a refusé les identifiants.",
+      "failed": "Le serveur a répondu par une erreur : {{detail}}",
+      "no_address_book": "Aucun carnet d'adresses n'a été trouvé sur ce serveur."
+    },
+    "sync": {
+      "not_found": "Compte de synchronisation introuvable.",
+      "duplicate": "Ce compte est déjà synchronisé.",
+      "kind": "Type de compte non pris en charge.",
+      "no_url": "Ce compte n'a pas d'adresse de serveur.",
+      "password": "Un mot de passe est nécessaire."
+    },
+    "graph": {
+      "refused": "Microsoft a refusé l'accès aux contacts.",
+      "http": "Microsoft Graph a répondu {{status}}.",
+      "too_many_pages": "Trop de contacts à lire d'un coup."
     }
   },
   "load": "Chargement impossible",

@@ -12,6 +12,7 @@ mod attachments;
 mod backoff;
 mod clock;
 mod commands;
+mod dav;
 mod db;
 #[cfg(debug_assertions)]
 #[doc(hidden)]
@@ -34,6 +35,7 @@ mod share;
 mod smime;
 mod smime_send;
 mod smime_store;
+mod sync_accounts;
 mod templates;
 mod tls;
 #[cfg(desktop)]
@@ -210,6 +212,9 @@ pub fn run() {
             let no_sync = std::env::var_os("ENVELOPE_NO_SYNC").is_some();
             #[cfg(not(debug_assertions))]
             let no_sync = false;
+            if !no_sync {
+                tauri::async_runtime::spawn(address_book::sync::run(app.handle().clone()));
+            }
             tauri::async_runtime::spawn(async move {
                 if no_sync {
                     return;
@@ -336,6 +341,12 @@ pub fn run() {
             address_book::commands::export_vcards,
             address_book::commands::pick_contact_photo,
             address_book::commands::remove_contact_photo,
+            address_book::commands::sync_accounts,
+            address_book::commands::add_dav_account,
+            address_book::commands::add_oauth_sync_account,
+            address_book::commands::add_jmap_sync_account,
+            address_book::commands::remove_sync_account,
+            address_book::commands::sync_contacts,
             commands::message_invite,
             commands::reply_to_invite,
             commands::open_invite,

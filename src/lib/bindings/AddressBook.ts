@@ -2,9 +2,9 @@
 
 export type AddressBook = { id: number, 
 /**
- * `None` : carnet sur cet appareil.
+ * Compte qui synchronise le carnet ; `None` : carnet sur cet appareil.
  */
-accountId: string | null, 
+syncAccountId: string | null, 
 /**
  * `None` : nom par défaut (traduit par l'interface).
  */

@@ -133,7 +133,7 @@ pub struct Lock {
 /// Verrouillée, ou verrou introuvable : on échoue fermé. Partagé par la barrière des commandes et par les
 /// protocoles d'URI personnalisés (que la barrière des commandes ne couvre pas).
 pub fn is_locked_or_missing<R: tauri::Runtime>(m: &impl tauri::Manager<R>) -> bool {
-    m.try_state::<Lock>().map_or(true, |l| l.is_locked())
+    m.try_state::<Lock>().is_none_or(|l| l.is_locked())
 }
 
 impl Lock {

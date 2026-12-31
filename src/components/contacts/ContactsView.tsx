@@ -14,10 +14,11 @@ import { Avatar, btnGhost, btnPrimary, IconButton, inputCls, menuContentCls, men
 
 const ContactEditor = lazy(() => import("./ContactEditor").then((m) => ({ default: m.ContactEditor })));
 const DuplicatesDialog = lazy(() => import("./DuplicatesDialog").then((m) => ({ default: m.DuplicatesDialog })));
+const AddAccountDialog = lazy(() => import("./AddAccountDialog").then((m) => ({ default: m.AddAccountDialog })));
 
 /** Espace « Contacts » : liste à gauche, fiche (ou modification) à droite. Occupe les deux colonnes du courrier. */
 export function ContactsView() {
-  const { editing, duplicatesOpen } = useContacts(useShallow((s) => ({ editing: s.editing, duplicatesOpen: s.duplicatesOpen })));
+  const { editing, duplicatesOpen, addAccountOpen } = useContacts(useShallow((s) => ({ editing: s.editing, duplicatesOpen: s.duplicatesOpen, addAccountOpen: s.addAccountOpen })));
   useEffect(() => { void useContacts.getState().refresh(); }, []);
   useContactShortcuts();
   return (
@@ -27,6 +28,7 @@ export function ContactsView() {
         {editing ? <Suspense fallback={null}><ContactEditor key={editing.id ?? "new"} draft={editing} /></Suspense> : <ContactPane />}
       </section>
       {duplicatesOpen && <Suspense fallback={null}><DuplicatesDialog /></Suspense>}
+      {addAccountOpen && <Suspense fallback={null}><AddAccountDialog /></Suspense>}
     </div>
   );
 }
@@ -38,8 +40,8 @@ function useContactShortcuts() {
       const mail = useMail.getState();
       if (mail.module !== "contacts" || mail.paletteOpen || mail.settingsTab || mail.helpOpen || useComposer.getState().draft) return;
       const s = useContacts.getState();
-      if (e.key === "Escape" && !s.duplicatesOpen) { if (s.editing) s.cancelEdit(); else void s.select(null); return; }
-      if (isEditable(e.target) || e.metaKey || e.ctrlKey || e.altKey || s.editing || s.duplicatesOpen) return;
+      if (e.key === "Escape" && !s.duplicatesOpen && !s.addAccountOpen) { if (s.editing) s.cancelEdit(); else void s.select(null); return; }
+      if (isEditable(e.target) || e.metaKey || e.ctrlKey || e.altKey || s.editing || s.duplicatesOpen || s.addAccountOpen) return;
       const move = (d: number) => {
         const i = s.list.findIndex((c) => c.id === s.selectedId);
         const next = s.list[Math.min(s.list.length - 1, Math.max(0, i + d))];

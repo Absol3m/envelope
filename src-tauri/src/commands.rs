@@ -992,7 +992,7 @@ pub async fn set_thread_starred(
 }
 
 /// Ouvre une adresse dans le navigateur du système (connexion à un service).
-fn browser(app: &AppHandle) -> impl FnOnce(&str) -> Result<()> + '_ {
+pub(crate) fn browser(app: &AppHandle) -> impl FnOnce(&str) -> Result<()> + '_ {
     move |url| {
         app.opener()
             .open_url(url, None::<&str>)

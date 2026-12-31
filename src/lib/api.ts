@@ -65,6 +65,8 @@ export type { GroupSuggestion } from "./bindings/GroupSuggestion";
 export type { Labeled } from "./bindings/Labeled";
 export type { PostalAddress } from "./bindings/PostalAddress";
 export type { VcardImport } from "./bindings/VcardImport";
+export type { SyncAccount } from "./bindings/SyncAccount";
+export type { SyncKind } from "./bindings/SyncKind";
 export type { ReminderKind } from "./bindings/ReminderKind";
 export type { Rule } from "./bindings/Rule";
 export type { SieveState } from "./bindings/SieveState";
@@ -93,6 +95,7 @@ import type { ContactDraft } from "./bindings/ContactDraft";
 import type { ContactSummary } from "./bindings/ContactSummary";
 import type { GroupSuggestion } from "./bindings/GroupSuggestion";
 import type { VcardImport } from "./bindings/VcardImport";
+import type { SyncAccount } from "./bindings/SyncAccount";
 import type { Detected } from "./bindings/Detected";
 import type { DiskEncryption } from "./bindings/DiskEncryption";
 import type { DraftData } from "./bindings/DraftData";
@@ -274,6 +277,18 @@ export interface Backend {
   removeContactPhoto(id: number): Promise<Contact>;
   /** URL de la photo d'une fiche (`null` : pas de photo ; `updatedAt` la change quand la fiche change). */
   contactPhotoSrc(c: { id: number; hasPhoto: boolean; updatedAt: string }): string | null;
+  /** Comptes qui synchronisent des carnets (CardDAV, Google, JMAP, Microsoft). */
+  syncAccounts(): Promise<SyncAccount[]>;
+  /** Serveur CardDAV : carnets découverts avant l'enregistrement. Sans mot de passe, celui du compte de courrier
+   *  `mailAccountId` est repris. */
+  addDavAccount(url: string, username: string, password: string | null, mailAccountId: string | null): Promise<SyncAccount>;
+  /** Google ou Microsoft : autorisation dans le navigateur. */
+  addOauthSyncAccount(kind: "google" | "graph"): Promise<SyncAccount>;
+  /** Contacts d'un compte de courrier JMAP. */
+  addJmapSyncAccount(mailAccountId: string): Promise<SyncAccount>;
+  removeSyncAccount(id: string): Promise<void>;
+  /** Lance la synchro (d'un compte, ou de tous) ; l'événement `contacts:changed` en annonce la fin. */
+  syncContacts(id: string | null): Promise<void>;
   /** Télécharge le contenu d'un message volumineux (en-tête seul à la synchro). */
   downloadMessage(messageId: number): Promise<void>;
   pgpListKeys(): Promise<PgpKeyInfo[]>;
@@ -435,6 +450,12 @@ export const tauriBackend: Backend = {
   exportVcards: (ids, bookId, defaultName) => invoke("export_vcards", { ids, bookId, defaultName }),
   pickContactPhoto: (id) => invoke("pick_contact_photo", { id }),
   removeContactPhoto: (id) => invoke("remove_contact_photo", { id }),
+  syncAccounts: () => invoke("sync_accounts"),
+  addDavAccount: (url, username, password, mailAccountId) => invoke("add_dav_account", { url, username, password, mailAccountId }),
+  addOauthSyncAccount: (kind) => invoke("add_oauth_sync_account", { kind }),
+  addJmapSyncAccount: (mailAccountId) => invoke("add_jmap_sync_account", { mailAccountId }),
+  removeSyncAccount: (id) => invoke("remove_sync_account", { id }),
+  syncContacts: (id) => invoke("sync_contacts", { id }),
   contactPhotoSrc: (c) => (c.hasPhoto ? `${convertFileSrc(String(c.id), "contact-photo")}?v=${encodeURIComponent(c.updatedAt)}` : null),
   messageInvite: (messageId) => invoke("message_invite", { messageId }),
   replyToInvite: (messageId, reply, subject, body) => invoke("reply_to_invite", { messageId, reply, subject, body }),

@@ -1,10 +1,11 @@
 //! Carnet de contacts (#14) : fiches vCard dans des carnets, groupes, import et export `.vcf`, doublons et fusion.
 //!
 //! La vCard complète est gardée (`cards.vcard`) ; nom affiché, adresses et membres des groupes en sont un index
-//! recalculé à chaque écriture (`store`). Les carnets distants (CardDAV, JMAP, Graph) viendront s'y brancher : une
-//! fiche modifiée localement y est marquée `dirty`.
+//! recalculé à chaque écriture (`store`). Carnet distant (CardDAV, JMAP, Graph : `sync`) : une fiche modifiée sur cet
+//! appareil y est marquée `dirty`, une fiche supprimée laisse une trace (`card_tombstones`) jusqu'à la synchro.
 
 pub mod commands;
+pub mod sync;
 pub mod vcard;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -30,8 +31,8 @@ pub const DEFAULT_BOOK: i64 = 1;
 #[serde(rename_all = "camelCase")]
 pub struct AddressBook {
     pub id: i64,
-    /// `None` : carnet sur cet appareil.
-    pub account_id: Option<String>,
+    /// Compte qui synchronise le carnet ; `None` : carnet sur cet appareil.
+    pub sync_account_id: Option<String>,
     /// `None` : nom par défaut (traduit par l'interface).
     pub name: Option<String>,
     pub read_only: bool,
@@ -128,9 +129,9 @@ fn parse_stored(text: &str) -> Result<VCard> {
 
 pub async fn books(db: &SqlitePool) -> Result<Vec<AddressBook>> {
     Ok(sqlx::query_as(
-        "SELECT b.id, b.account_id, b.name, b.read_only, \
+        "SELECT b.id, b.sync_account_id, b.name, b.read_only, \
                 (SELECT COUNT(*) FROM cards c WHERE c.book_id = b.id AND c.is_group = 0) AS count \
-         FROM address_books b ORDER BY b.account_id IS NOT NULL, b.id",
+         FROM address_books b ORDER BY b.sync_account_id IS NOT NULL, b.sync_account_id, b.name, b.id",
     )
     .fetch_all(db)
     .await?)
@@ -178,7 +179,7 @@ async fn writable_book(conn: &mut SqliteConnection, id: i64) -> Result<()> {
 pub async fn rename_book(db: &SqlitePool, id: i64, name: &str) -> Result<()> {
     let name = clean_name(name)?;
     writable_book(&mut *db.acquire().await?, id).await?;
-    sqlx::query("UPDATE address_books SET name = ? WHERE id = ? AND account_id IS NULL")
+    sqlx::query("UPDATE address_books SET name = ? WHERE id = ? AND sync_account_id IS NULL")
         .bind(name)
         .bind(id)
         .execute(db)
@@ -193,7 +194,7 @@ pub async fn delete_book(db: &SqlitePool, id: i64) -> Result<()> {
             "the default address book cannot be deleted"
         )));
     }
-    sqlx::query("DELETE FROM address_books WHERE id = ? AND account_id IS NULL")
+    sqlx::query("DELETE FROM address_books WHERE id = ? AND sync_account_id IS NULL")
         .bind(id)
         .execute(db)
         .await?;
@@ -322,7 +323,7 @@ fn dedup(v: &mut Vec<String>) {
 }
 
 /// Tableau JSON (pour `json_each(?)` : une requête au lieu d'une par élément).
-fn json<T: Serialize>(v: &[T]) -> String {
+pub(crate) fn json<T: Serialize>(v: &[T]) -> String {
     serde_json::to_string(v).unwrap_or_else(|_| "[]".into())
 }
 
@@ -330,7 +331,7 @@ fn json<T: Serialize>(v: &[T]) -> String {
 // Écriture
 
 /// Enregistre une vCard (nouvelle si `id` est absent) et recalcule son index. Renvoie l'identifiant.
-async fn store(
+pub(crate) async fn store(
     conn: &mut SqliteConnection,
     book_id: i64,
     id: Option<i64>,
@@ -349,7 +350,7 @@ async fn store(
         Some(id) => {
             sqlx::query(
                 "UPDATE cards SET is_group = ?, display_name = ?, org = ?, photo_type = ?, photo = ?, vcard = ?, \
-                 dirty = (SELECT remote_url IS NOT NULL FROM address_books WHERE id = cards.book_id), \
+                 dirty = (SELECT sync_account_id IS NOT NULL FROM address_books WHERE id = cards.book_id), \
                  updated_at = ? WHERE id = ?",
             )
             .bind(fields.group)
@@ -369,7 +370,7 @@ async fn store(
         }
         None => sqlx::query(
             "INSERT INTO cards (book_id, uid, is_group, display_name, org, photo_type, photo, vcard, dirty, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, (SELECT remote_url IS NOT NULL FROM address_books WHERE id = ?1), ?9)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, (SELECT sync_account_id IS NOT NULL FROM address_books WHERE id = ?1), ?9)",
         )
         .bind(book_id)
         .bind(&uid)
@@ -489,6 +490,14 @@ async fn drop_cards(
         .map(|(_, uid)| (uid.clone(), replace_with.map(str::to_string)))
         .collect();
     let ids: Vec<i64> = gone.iter().map(|(id, _)| *id).collect();
+    // Fiches déjà sur le serveur : la suppression y sera rejouée à la prochaine synchro.
+    sqlx::query(
+        "INSERT OR REPLACE INTO card_tombstones (book_id, href, etag) \
+         SELECT book_id, href, etag FROM cards WHERE id IN (SELECT value FROM json_each(?)) AND href IS NOT NULL",
+    )
+    .bind(json(&ids))
+    .execute(&mut *conn)
+    .await?;
     sqlx::query("DELETE FROM cards WHERE id IN (SELECT value FROM json_each(?))")
         .bind(json(&ids))
         .execute(&mut *conn)
@@ -505,7 +514,14 @@ pub async fn save(db: &SqlitePool, draft: ContactDraft) -> Result<Contact> {
         }
         None => {
             let uid = uuid::Uuid::new_v4().to_string();
-            (draft.book_id, vcard::new_card(&uid), uid)
+            let remote: bool = sqlx::query_scalar(
+                "SELECT sync_account_id IS NOT NULL FROM address_books WHERE id = ?",
+            )
+            .bind(draft.book_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .unwrap_or(false);
+            (draft.book_id, vcard::new_card(&uid, remote), uid)
         }
     };
     writable_book(&mut tx, book_id).await?;
