@@ -4,6 +4,7 @@ import { compileSpec, parseSearch, type SearchableMessage } from "./searchSpec";
 import { classify } from "./categories";
 import { DEFAULT_EXPIRY_DAYS, linkExpires, SHARE_NAMES } from "./share";
 import type { FolderRole } from "./bindings/FolderRole";
+import { demoCardAddresses, demoContacts } from "./mockContacts";
 import type { Account, Backend, Invite, ReminderKind, Rule, Detected, DiskEncryption, LockStatus, OutgoingMessage, Template, DetailAttachment, DetailMessage, FolderRow, McpInfo, PgpAcceptanceInfo, PgpKeyInfo, PgpSigningInfo, ShareKind, ShareService, SmimeCertInfo, ThreadDetail, ThreadQuery, ThreadSummary } from "./api";
 
 /* Boîte de démonstration : données crédibles, en mémoire. Sert à présenter l'interface sans
@@ -426,10 +427,14 @@ export const demoBackend: Backend = {
   openDraft: () => Promise.reject(new Error(t("demo:unavailable"))),
   suggestContacts: (_account, query) => {
     const q = query.toLowerCase();
-    const seen = new Map<string, { name: string | null; address: string }>();
-    for (const t of T) for (const m of t.messages) if (!seen.has(m.fromAddr)) seen.set(m.fromAddr, { name: m.fromName, address: m.fromAddr });
-    return delay([...seen.values()].filter((a) => a.address.includes(q) || a.name?.toLowerCase().includes(q)).slice(0, 8), 60);
+    // Les fiches du carnet d'abord (avec leur nom), puis les adresses vues : comme le moteur.
+    const seen = new Map<string, { name: string | null; address: string }>(demoCardAddresses(q).map((a) => [a.address, a]));
+    const others: { name: string | null; address: string }[] = [];
+    for (const t of T) for (const m of t.messages) if (!seen.has(m.fromAddr) && !others.some((a) => a.address === m.fromAddr)) others.push({ name: m.fromName, address: m.fromAddr });
+    const extra = others.filter((a) => a.address.includes(q) || a.name?.toLowerCase().includes(q));
+    return delay([...seen.values(), ...extra].slice(0, 8), 60);
   },
+  ...demoContacts,
   oauthStatus: () => delay({ google: false, microsoft: false }, 10),
   setOAuthClient: () => Promise.reject(new Error(t("demo:unavailable"))),
   clearOAuthClient: () => Promise.resolve(),

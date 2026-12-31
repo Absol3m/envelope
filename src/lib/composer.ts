@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { attachmentError, draftFrom, forgotAttachment, draftFromQueued, draftFromServer, emptyDraft, knownAlias, isBlank, readAsBase64, toOutgoing, type ComposeMode, type Draft } from "./compose";
+import { attachmentError, draftFrom, forgotAttachment, draftFromQueued, draftFromServer, emptyDraft, knownAlias, isBlank, readAsBase64, toOutgoing, type ComposeMode, type Draft, type Recipient } from "./compose";
 import { scheduledAt } from "./format";
 import { pref } from "./pref";
 import { useMail } from "./store";
@@ -44,7 +44,8 @@ interface ComposerState {
   openDraft(threadId: number): Promise<void>;
   /** Dernier brouillon fermé sans être envoyé (un seul emplacement, conservé localement). */
   saved: Draft | null;
-  compose(): void;
+  /** Nouveau message ; `to` : destinataires déjà connus (fiche de contact, groupe). */
+  compose(to?: Recipient[]): void;
   respond(mode: Exclude<ComposeMode, "new">): void;
   update(patch: Partial<Draft>): void;
   attach(files: File[]): Promise<void>;
@@ -154,11 +155,11 @@ export const useComposer = create<ComposerState>((set, get) => {
     syncState: "idle",
     saved: readSaved(),
 
-    compose() {
+    compose(to = []) {
       const { accounts, accountFilter } = useMail.getState();
       const accountId = accountFilter ?? accounts[0]?.id;
       if (!accountId) return toast(t("composer:addAccountFirst"), "error");
-      open(emptyDraft(accountId, accounts.find((a) => a.id === accountId)?.signature));
+      open({ ...emptyDraft(accountId, accounts.find((a) => a.id === accountId)?.signature), to });
     },
 
     respond(mode) {

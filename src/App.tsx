@@ -29,12 +29,14 @@ const Settings = lazy(() => import("@/components/Settings").then((m) => ({ defau
 const LockScreen = lazy(() => import("@/components/LockScreen").then((m) => ({ default: m.LockScreen })));
 const ScheduledDialog = lazy(() => import("@/components/ScheduledDialog").then((m) => ({ default: m.ScheduledDialog })));
 const ImportDialog = lazy(() => import("@/components/ImportDialog").then((m) => ({ default: m.ImportDialog })));
+const ContactsView = lazy(() => import("@/components/contacts/ContactsView").then((m) => ({ default: m.ContactsView })));
 const ShortcutsHelp = lazy(() => import("@/components/Shortcuts").then((m) => ({ default: m.ShortcutsHelp })));
 
 /** Objet affiché dans un message d'état : « (sans objet) » quand il est vide. */
 const noSubject = (subject: string) => subject || tr("list:noSubject");
 
 export default function App() {
+  const module = useMail((s) => s.module);
   const { ready, needsOnboarding, density, paletteOpen, settingsOpen, helpOpen, importOpen, scheduledOpen, locked, autoLockSecs, lockEnabled } = useMail(
     useShallow((s) => ({ locked: s.lock?.locked === true, autoLockSecs: s.lock?.timeoutSecs ?? 0, lockEnabled: (s.lock?.method ?? "off") !== "off", scheduledOpen: s.scheduledOpen && s.scheduled.length > 0, importOpen: s.importOpen, ready: s.ready, needsOnboarding: s.needsOnboarding, density: s.density, paletteOpen: s.paletteOpen, settingsOpen: s.settingsTab !== null, helpOpen: s.helpOpen })),
   );
@@ -102,9 +104,15 @@ export default function App() {
           className="grid h-full grid-cols-[232px_minmax(340px,420px)_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] max-[1100px]:grid-cols-[60px_minmax(320px,380px)_minmax(0,1fr)]"
         >
           <Sidebar />
-          <TopBar />
-          <ThreadList />
-          <Reader />
+          {module === "contacts" ? (
+            <Suspense fallback={null}><ContactsView /></Suspense>
+          ) : (
+            <>
+              <TopBar />
+              <ThreadList />
+              <Reader />
+            </>
+          )}
         </div>
       )}
       <Suspense fallback={null}>

@@ -57,5 +57,8 @@
   "newSubfolder": "Nouveau sous-dossier…",
   "actionsPending_one": "1 action hors ligne en attente",
   "actionsPending_other": "{{count}} actions hors ligne en attente",
-  "actionsPendingHint": "Faites pendant que le serveur était injoignable : elles seront transmises à la prochaine synchronisation"
+  "actionsPendingHint": "Faites pendant que le serveur était injoignable : elles seront transmises à la prochaine synchronisation",
+  "mail": "Courrier",
+  "contacts": "Contacts",
+  "spaces": "Espaces"
 }

@@ -9,8 +9,9 @@ export const atHour = (now: Date, days: number, hour: number) => { const d = new
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
 /** Formateurs `Intl` de la langue active, gardés par langue et par options (leur construction est coûteuse). */
-const formatters = new Map<string, Intl.DateTimeFormat | Intl.RelativeTimeFormat | Intl.NumberFormat>();
-function cached<F extends Intl.DateTimeFormat | Intl.RelativeTimeFormat | Intl.NumberFormat>(kind: string, options: object, make: (loc: string) => F): F {
+type Formatter = Intl.DateTimeFormat | Intl.RelativeTimeFormat | Intl.NumberFormat | Intl.Collator;
+const formatters = new Map<string, Formatter>();
+function cached<F extends Formatter>(kind: string, options: object, make: (loc: string) => F): F {
   const key = `${locale()}|${kind}|${JSON.stringify(options)}`;
   let f = formatters.get(key);
   if (!f) formatters.set(key, (f = make(locale())));
@@ -122,3 +123,15 @@ export function avatarBackground(name: string | null | undefined, addr: string |
   const h = hue((addr ?? displayName(name, addr)).toLowerCase());
   return `linear-gradient(135deg, hsl(${h} 62% 58%), hsl(${(h + 38) % 360} 66% 46%))`;
 }
+
+/** Anniversaire d'une fiche de contact (`AAAA-MM-JJ`, ou `--MM-JJ` sans l'année) : « 4 mai 1980 », « 24 décembre ». */
+export function birthday(value: string): string {
+  const m = /^(?:(\d{4})|-)-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return value;
+  const [, year, month, day] = m;
+  const date = Date.UTC(year ? Number(year) : 2000, Number(month) - 1, Number(day));
+  return dtf(year ? { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" } : { timeZone: "UTC", day: "numeric", month: "long" }).format(date);
+}
+
+/** Ordre alphabétique de la langue active (accents et casse ignorés : « Élodie » avant « Fabien »). */
+export const collator = () => cached("c", {}, (l) => new Intl.Collator(l, { sensitivity: "base", numeric: true }));

@@ -917,11 +917,12 @@ pub async fn smime_import_pick(
         return Ok(None);
     };
     let path = picks::dialog_path(picked)?;
-    // Taille vérifiée avant de lire le fichier : borne contre un fichier énorme.
-    if tokio::fs::metadata(&path).await?.len() > crate::smime_store::MAX_P12 as u64 {
-        return Err(crate::smime_store::invalid_p12());
-    }
-    let data = tokio::fs::read(&path).await?;
+    let data = picks::read_capped(
+        &path,
+        crate::smime_store::MAX_P12 as u64,
+        crate::smime_store::invalid_p12,
+    )
+    .await?;
     crate::smime_store::import_p12(&state.db, data, password, protect)
         .await
         .map(Some)

@@ -119,5 +119,7 @@
     "sent": "Answer sent to {{organizer}}: {{status}}",
     "failed": "The answer couldn't be sent — {{error}}"
   },
-  "dragHint": "Drag to the desktop or another app to copy it"
+  "dragHint": "Drag to the desktop or another app to copy it",
+  "openContact": "Open contact card",
+  "addContact": "Add to contacts"
 }

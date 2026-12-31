@@ -57,5 +57,8 @@
   "newSubfolder": "New subfolder…",
   "actionsPending_one": "1 offline action pending",
   "actionsPending_other": "{{count}} offline actions pending",
-  "actionsPendingHint": "Made while the server was unreachable: they will be sent at the next sync"
+  "actionsPendingHint": "Made while the server was unreachable: they will be sent at the next sync",
+  "mail": "Mail",
+  "contacts": "Contacts",
+  "spaces": "Spaces"
 }

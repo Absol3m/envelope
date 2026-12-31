@@ -254,6 +254,18 @@
     "invite": {
       "cannot_reply": "This invitation doesn't expect an answer from this account",
       "not_found": "This message has no invitation"
+    },
+    "contacts": {
+      "not_found": "Contact not found",
+      "unreadable": "This contact card can't be read",
+      "book_name": "An address book needs a name (200 characters at most)",
+      "book_not_found": "Address book not found",
+      "read_only": "This address book is read-only",
+      "default_book": "The default address book can't be deleted",
+      "merge_mismatch": "Only people from the same address book can be merged",
+      "file_too_large": "This contacts file is too large (64 MB at most)",
+      "photo_too_large": "This photo is too large (2 MB at most)",
+      "photo_format": "Choose a JPEG, PNG, GIF or WebP image"
     }
   },
   "load": "Couldn't load",

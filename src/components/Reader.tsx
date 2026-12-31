@@ -6,10 +6,11 @@ import type { Account, AuthFail, DetailAttachment, DetailMessage, ThreadDetail, 
 import { displayName, fileSize, fullDate, listDate } from "@/lib/format";
 import { openLink } from "@/lib/links";
 import { prepareHtml, trustedSenders, trustSender } from "@/lib/sanitize";
+import { loadContactsStore } from "@/lib/lazy";
 import { actionView, useMail } from "@/lib/store";
 import { cn, openExternal } from "@/lib/utils";
 import { useComposer } from "@/lib/composer";
-import { Avatar, btnPrimary, Kbd } from "./ui/primitives";
+import { Avatar, btnPrimary, Kbd, Tip } from "./ui/primitives";
 import { BellOff } from "lucide-react";
 import { isLinux, shortcut, suppressWebviewContextMenu } from "@/lib/platform";
 import { t as tr } from "@/lib/i18n";
@@ -17,6 +18,7 @@ import { AttachmentPreview, InlineImage } from "./AttachmentPreview";
 import { PgpBanner, usePgp } from "./PgpStatus";
 import { SmimeBanner, useSmime } from "./SmimeStatus";
 import { InviteCard } from "./InviteCard";
+import { useSenderCard } from "@/lib/senderCards";
 
 // ───────────── Corps du message ─────────────
 
@@ -227,6 +229,27 @@ function Attachments({ items }: { items: DetailAttachment[] }) {
 
 // ───────────── Carte de message ─────────────
 
+/** Photo de la fiche de contact d'une adresse, s'il y en a une. */
+function usePhoto(address: string): string | null {
+  const card = useSenderCard(address);
+  const backend = useMail((s) => s.backend);
+  return card ? backend.contactPhotoSrc(card) : null;
+}
+
+/** Avatar de l'expéditeur : photo de sa fiche ; un clic ouvre la fiche, ou en crée une pour cette adresse. */
+function SenderAvatar({ name, address }: { name: string | null; address: string }) {
+  const known = !!useSenderCard(address);
+  const photo = usePhoto(address);
+  const label = known ? tr("reader:openContact") : tr("reader:addContact");
+  return (
+    <Tip label={label} side="bottom">
+      <button aria-label={label} className="press shrink-0 rounded-full" onClick={() => void loadContactsStore().then((m) => m.useContacts.getState().openFor(name, address))}>
+        <Avatar name={name} address={address} size={36} photo={photo} />
+      </button>
+    </Tip>
+  );
+}
+
 function recipients(m: DetailMessage, me: string): string {
   const names = m.to.map((r) => (r.address.toLowerCase() === me.toLowerCase() ? tr("reader:me") : displayName(r.name, r.address).split(" ")[0]));
   return names.length ? tr("reader:to", { names: names.join(", ") }) : "";
@@ -250,7 +273,7 @@ function MessageCard({ m, atts, me, myName, expanded, onToggle }: { m: DetailMes
   if (!expanded) {
     return (
       <button onClick={onToggle} className={cn(CARD, "press flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-active")} aria-expanded={false}>
-        <Avatar name={m.fromName} address={m.fromAddr} size={28} />
+        <Avatar name={m.fromName} address={m.fromAddr} size={28} photo={usePhoto(m.fromAddr)} />
         <span className="w-32 shrink-0 truncate text-[13px] font-medium">{sender}</span>
         <span className="min-w-0 flex-1 truncate text-[13px] text-muted">{preview || tr("reader:noText")}</span>
         {files.length > 0 && <Paperclip size={13} className="shrink-0 text-faint" />}
@@ -261,7 +284,7 @@ function MessageCard({ m, atts, me, myName, expanded, onToggle }: { m: DetailMes
   return (
     <article className={cn(CARD, "anim-fade-up px-4 pb-4 pt-3.5")} aria-label={tr("reader:messageFrom", { sender })}>
       <header className="flex items-start gap-3">
-        <Avatar name={m.fromName} address={m.fromAddr} size={36} />
+        <SenderAvatar name={m.fromName} address={m.fromAddr} />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
             <button onClick={onToggle} className="truncate text-[14px] font-semibold hover:underline" title={tr("reader:collapse")}>{sender}</button>

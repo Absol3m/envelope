@@ -104,5 +104,7 @@
     "intro_one": "Fichier partagé : {{names}} ({{size}})",
     "intro_other": "{{count}} fichiers partagés : {{names}} ({{size}})",
     "until": ", disponible jusqu'au {{date}}"
-  }
+  },
+  "groupMembers_one": "{{count}} personne : {{names}}",
+  "groupMembers_other": "{{count}} personnes : {{names}}"
 }

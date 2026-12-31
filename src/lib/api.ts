@@ -55,6 +55,16 @@ export type { Invite } from "./bindings/Invite";
 export type { Reply as InviteReply } from "./bindings/Reply";
 export type { PartStat } from "./bindings/PartStat";
 export type { When } from "./bindings/When";
+export type { AddressBook } from "./bindings/AddressBook";
+export type { Contact } from "./bindings/Contact";
+export type { ContactDraft } from "./bindings/ContactDraft";
+export type { ContactFields } from "./bindings/ContactFields";
+export type { ContactLabel } from "./bindings/ContactLabel";
+export type { ContactSummary } from "./bindings/ContactSummary";
+export type { GroupSuggestion } from "./bindings/GroupSuggestion";
+export type { Labeled } from "./bindings/Labeled";
+export type { PostalAddress } from "./bindings/PostalAddress";
+export type { VcardImport } from "./bindings/VcardImport";
 export type { ReminderKind } from "./bindings/ReminderKind";
 export type { Rule } from "./bindings/Rule";
 export type { SieveState } from "./bindings/SieveState";
@@ -77,6 +87,12 @@ import type { SmimeInspection } from "./bindings/SmimeInspection";
 import type { PgpKeyInfo } from "./bindings/PgpKeyInfo";
 import type { PgpSigningInfo } from "./bindings/PgpSigningInfo";
 import type { Addr } from "./bindings/Addr";
+import type { AddressBook } from "./bindings/AddressBook";
+import type { Contact } from "./bindings/Contact";
+import type { ContactDraft } from "./bindings/ContactDraft";
+import type { ContactSummary } from "./bindings/ContactSummary";
+import type { GroupSuggestion } from "./bindings/GroupSuggestion";
+import type { VcardImport } from "./bindings/VcardImport";
 import type { Detected } from "./bindings/Detected";
 import type { DiskEncryption } from "./bindings/DiskEncryption";
 import type { DraftData } from "./bindings/DraftData";
@@ -229,6 +245,35 @@ export interface Backend {
   replyToInvite(messageId: number, reply: InviteReply, subject: string, body: string): Promise<void>;
   /** Ouvre l'invitation dans l'agenda du système. */
   openInvite(messageId: number): Promise<void>;
+  // Carnet de contacts
+  addressBooks(): Promise<AddressBook[]>;
+  createAddressBook(name: string): Promise<number>;
+  renameAddressBook(id: number, name: string): Promise<void>;
+  deleteAddressBook(id: number): Promise<void>;
+  /** Fiches d'un carnet (tous : `null`), d'un groupe, ou qui contiennent `query` (nom, organisation, adresse). Non triées. */
+  listContacts(bookId: number | null, groupId: number | null, query: string): Promise<ContactSummary[]>;
+  /** Groupes de tous les carnets. */
+  contactGroups(): Promise<ContactSummary[]>;
+  getContact(id: number): Promise<Contact>;
+  /** Fiche d'une adresse (l'expéditeur d'un message), ou `null`. */
+  contactByEmail(email: string): Promise<ContactSummary | null>;
+  saveContact(draft: ContactDraft): Promise<Contact>;
+  deleteContacts(ids: number[]): Promise<void>;
+  /** Réunit les fiches dans la première. */
+  mergeContacts(ids: number[]): Promise<Contact>;
+  /** Personnes probablement en double (même adresse ou même nom), par lots. */
+  duplicateContacts(): Promise<ContactSummary[][]>;
+  /** Groupes à proposer comme destinataires, avec leurs membres qui ont une adresse. */
+  suggestGroups(query: string): Promise<GroupSuggestion[]>;
+  /** Sélecteur natif puis import d'un `.vcf` (`null` : annulé). */
+  importVcards(bookId: number): Promise<VcardImport | null>;
+  /** « Enregistrer sous » puis export (tout le carnet si `ids` est vide) ; nombre de fiches, `null` si annulé. */
+  exportVcards(ids: number[], bookId: number | null, defaultName: string): Promise<number | null>;
+  /** Sélecteur natif d'une image, qui devient la photo de la fiche (`null` : annulé). */
+  pickContactPhoto(id: number): Promise<Contact | null>;
+  removeContactPhoto(id: number): Promise<Contact>;
+  /** URL de la photo d'une fiche (`null` : pas de photo ; `updatedAt` la change quand la fiche change). */
+  contactPhotoSrc(c: { id: number; hasPhoto: boolean; updatedAt: string }): string | null;
   /** Télécharge le contenu d'un message volumineux (en-tête seul à la synchro). */
   downloadMessage(messageId: number): Promise<void>;
   pgpListKeys(): Promise<PgpKeyInfo[]>;
@@ -373,6 +418,24 @@ export const tauriBackend: Backend = {
   attachmentSrc: (id) => convertFileSrc(String(id), "attachment"),
   saveAttachments: (attachmentIds) => invoke("save_attachments", { attachmentIds }),
   dragAttachments: (attachmentIds) => invoke("drag_attachments", { attachmentIds }),
+  addressBooks: () => invoke("address_books"),
+  createAddressBook: (name) => invoke("create_address_book", { name }),
+  renameAddressBook: (id, name) => invoke("rename_address_book", { id, name }),
+  deleteAddressBook: (id) => invoke("delete_address_book", { id }),
+  listContacts: (bookId, groupId, query) => invoke("list_contacts", { bookId, groupId, query }),
+  contactGroups: () => invoke("contact_groups"),
+  getContact: (id) => invoke("get_contact", { id }),
+  contactByEmail: (email) => invoke("contact_by_email", { email }),
+  saveContact: (draft) => invoke("save_contact", { draft }),
+  deleteContacts: (ids) => invoke("delete_contacts", { ids }),
+  mergeContacts: (ids) => invoke("merge_contacts", { ids }),
+  duplicateContacts: () => invoke("duplicate_contacts"),
+  suggestGroups: (query) => invoke("suggest_groups", { query }),
+  importVcards: (bookId) => invoke("import_vcards", { bookId }),
+  exportVcards: (ids, bookId, defaultName) => invoke("export_vcards", { ids, bookId, defaultName }),
+  pickContactPhoto: (id) => invoke("pick_contact_photo", { id }),
+  removeContactPhoto: (id) => invoke("remove_contact_photo", { id }),
+  contactPhotoSrc: (c) => (c.hasPhoto ? `${convertFileSrc(String(c.id), "contact-photo")}?v=${encodeURIComponent(c.updatedAt)}` : null),
   messageInvite: (messageId) => invoke("message_invite", { messageId }),
   replyToInvite: (messageId, reply, subject, body) => invoke("reply_to_invite", { messageId, reply, subject, body }),
   openInvite: (messageId) => invoke("open_invite", { messageId }),

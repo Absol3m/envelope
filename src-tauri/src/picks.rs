@@ -49,6 +49,18 @@ pub fn dialog_path(p: tauri_plugin_dialog::FilePath) -> crate::error::Result<Pat
         .map_err(|e| crate::error::AppError::Invalid((e.to_string()).into()))
 }
 
+/// Lit un fichier choisi, après avoir vérifié sa taille (borne contre un fichier énorme) : `too_large` sinon.
+pub async fn read_capped(
+    path: &std::path::Path,
+    max: u64,
+    too_large: impl FnOnce() -> crate::error::AppError,
+) -> crate::error::Result<Vec<u8>> {
+    if tokio::fs::metadata(path).await?.len() > max {
+        return Err(too_large());
+    }
+    Ok(tokio::fs::read(path).await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

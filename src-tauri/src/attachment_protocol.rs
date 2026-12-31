@@ -1,4 +1,5 @@
-//! Protocole `attachment://localhost/<id>` : sert à la webview les octets d'une pièce jointe affichable (image).
+//! Protocole `attachment://localhost/<id>` : sert à la webview les octets d'une pièce jointe affichable (image) ;
+//! `contact-photo://localhost/<id>` : la photo d'une fiche du carnet de contacts.
 //!
 //! Pas de base64 ni de passage par l'IPC JSON : l'interface met l'URL dans un `<img>`, le moteur de rendu la lit en
 //! flux et la libère comme n'importe quelle image. Mécanisme officiel de Tauri (protocole d'URI
@@ -46,6 +47,36 @@ pub async fn serve(app: &AppHandle, webview: &str, path: &str) -> Response<Cow<'
     };
     let state = app.state::<AppState>();
     serve_id(&state.db, &state.attachments_dir, &state.raw_dir, id).await
+}
+
+pub const PHOTO_SCHEME: &str = "contact-photo";
+
+/// Photo d'une fiche (`/<id>`) : image courante tirée de la vCard (jamais une URL distante, voir
+/// `address_book::vcard::photo`). Même garde que les pièces jointes (fenêtre principale, application déverrouillée).
+/// Pas de cache, comme les pièces jointes (le verrouillage) : la photo est une colonne lue telle quelle, sans analyse.
+pub async fn serve_photo(
+    app: &AppHandle,
+    webview: &str,
+    path: &str,
+) -> Response<Cow<'static, [u8]>> {
+    if webview != "main" || lock::is_locked_or_missing(app) {
+        return status(StatusCode::FORBIDDEN);
+    }
+    let Some(id) = parse_id(path) else {
+        return status(StatusCode::BAD_REQUEST);
+    };
+    let Ok(Some((mime, bytes))) = crate::address_book::photo(&app.state::<AppState>().db, id).await
+    else {
+        return status(StatusCode::NOT_FOUND);
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CONTENT_SECURITY_POLICY, "default-src 'none'")
+        .header("X-Content-Type-Options", "nosniff")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Cow::Owned(bytes))
+        .unwrap_or_default()
 }
 
 async fn serve_id(

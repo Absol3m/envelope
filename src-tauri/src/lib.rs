@@ -6,6 +6,7 @@
 // Déclaré en premier : la macro `msg!` n'est visible que des modules qui suivent.
 #[macro_use]
 mod error;
+mod address_book;
 mod attachment_protocol;
 mod attachments;
 mod backoff;
@@ -158,6 +159,18 @@ pub fn run() {
                 });
             },
         )
+        .register_asynchronous_uri_scheme_protocol(
+            attachment_protocol::PHOTO_SCHEME,
+            |ctx, request, responder| {
+                let app = ctx.app_handle().clone();
+                let path = request.uri().path().to_string();
+                let webview = ctx.webview_label().to_string();
+                tauri::async_runtime::spawn(async move {
+                    responder
+                        .respond(attachment_protocol::serve_photo(&app, &webview, &path).await);
+                });
+            },
+        )
         .setup(|app| {
             main_window(app)?;
             let data_dir = app.path().app_data_dir()?;
@@ -306,6 +319,23 @@ pub fn run() {
             attachments::inline_images,
             attachments::save_attachments,
             attachments::drag_attachments,
+            address_book::commands::address_books,
+            address_book::commands::create_address_book,
+            address_book::commands::rename_address_book,
+            address_book::commands::delete_address_book,
+            address_book::commands::list_contacts,
+            address_book::commands::contact_groups,
+            address_book::commands::get_contact,
+            address_book::commands::contact_by_email,
+            address_book::commands::save_contact,
+            address_book::commands::delete_contacts,
+            address_book::commands::merge_contacts,
+            address_book::commands::duplicate_contacts,
+            address_book::commands::suggest_groups,
+            address_book::commands::import_vcards,
+            address_book::commands::export_vcards,
+            address_book::commands::pick_contact_photo,
+            address_book::commands::remove_contact_photo,
             commands::message_invite,
             commands::reply_to_invite,
             commands::open_invite,

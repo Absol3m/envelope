@@ -27,7 +27,13 @@ export function useShortcuts() {
         st.openSettings("accounts");
         return;
       }
-      const blocked = st.paletteOpen || st.settingsTab || st.helpOpen || useComposer.getState().draft;
+      // Espaces, comme Outlook : ⌘1 courrier, ⌘3 contacts (⌘2 : l'agenda, à venir).
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === "1" || e.key === "3")) {
+        e.preventDefault();
+        st.setModule(e.key === "1" ? "mail" : "contacts");
+        return;
+      }
+      const blocked = st.paletteOpen || st.settingsTab || st.helpOpen || useComposer.getState().draft || st.module !== "mail"; // les autres espaces ont leurs raccourcis
       if (!typing && !blocked && (e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "a") {
         e.preventDefault();
         st.checkAll();

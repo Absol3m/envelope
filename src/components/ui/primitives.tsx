@@ -65,9 +65,10 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
   );
 });
 
-/** Avatar à dégradé stable par expéditeur : repère visuel rapide, sans photo à charger. */
-export function Avatar({ name, address, size = 32 }: { name?: string | null; address?: string | null; size?: number }) {
+/** Avatar à dégradé stable par expéditeur : repère visuel rapide ; `photo` : celle de la fiche de contact, si elle existe. */
+export function Avatar({ name, address, size = 32, photo }: { name?: string | null; address?: string | null; size?: number; photo?: string | null }) {
   const label = displayName(name, address);
+  if (photo) return <img aria-hidden src={photo} alt="" className="shrink-0 select-none rounded-full object-cover" style={{ width: size, height: size, boxShadow: "inset 0 0 0 1px rgb(255 255 255 / 0.18)" }} />;
   return (
     <span
       aria-hidden

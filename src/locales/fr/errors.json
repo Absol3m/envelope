@@ -254,6 +254,18 @@
     "invite": {
       "cannot_reply": "Cette invitation n'attend pas de réponse de ce compte",
       "not_found": "Ce message n'a pas d'invitation"
+    },
+    "contacts": {
+      "not_found": "Contact introuvable",
+      "unreadable": "Cette fiche de contact est illisible",
+      "book_name": "Un carnet doit avoir un nom (200 caractères au plus)",
+      "book_not_found": "Carnet introuvable",
+      "read_only": "Ce carnet est en lecture seule",
+      "default_book": "Le carnet par défaut ne peut pas être supprimé",
+      "merge_mismatch": "Seules des personnes du même carnet peuvent être fusionnées",
+      "file_too_large": "Ce fichier de contacts est trop volumineux (64 Mo au plus)",
+      "photo_too_large": "Cette photo est trop volumineuse (2 Mo au plus)",
+      "photo_format": "Choisissez une image JPEG, PNG, GIF ou WebP"
     }
   },
   "load": "Chargement impossible",

@@ -1,50 +1,46 @@
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
-import { Fragment, useEffect, useState, type DragEvent, type ReactNode } from "react";
-import { Bot, Check, ChevronsUpDown, Clock, Download, Lock, ShieldCheck, TriangleAlert, FolderPlus, HardDrive, Inbox, Layers, MoreHorizontal, PenSquare, RefreshCw, Settings } from "lucide-react";
+import { Fragment, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { Bot, Check, ChevronsUpDown, Clock, Download, Lock, Mail, ShieldCheck, TriangleAlert, FolderPlus, HardDrive, Inbox, Layers, MoreHorizontal, PenSquare, RefreshCw, Settings, UserPlus, Users } from "lucide-react";
 import type { DiskEncryption, FolderRow } from "@/lib/api";
 import { formatNumber, relativeTime } from "@/lib/format";
 import { useShallow } from "zustand/react/shallow";
 import { useComposer } from "@/lib/composer";
-import { loadComposer } from "@/lib/lazy";
-import { useMail } from "@/lib/store";
-import { DRAG_TYPE, LOCAL_ACCOUNT, accountLabel, folderTree, folderView, parseDragIds, isDestination, NAV_MAILBOXES, NAV_SMART, sameView, type View, type NavItem as NavItemData } from "@/lib/views";
+import { loadComposer, loadContactsStore } from "@/lib/lazy";
+import { useMail, type AppModule } from "@/lib/store";
+import { LOCAL_ACCOUNT, accountLabel, folderTree, folderView, isDestination, NAV_MAILBOXES, NAV_SMART, sameView, type View, type NavItem as NavItemData } from "@/lib/views";
 import { cn } from "@/lib/utils";
 import { dragRegion, isMac, isWindows, settingsLabel } from "@/lib/platform";
 import { installUpdate, useUpdate } from "@/lib/update";
 import { btnPrimary, IconButton, menuContentCls, menuItemCls, Spinner, Tip } from "./ui/primitives";
+import { NameInput, NavItem } from "./ui/nav";
 import { t } from "@/lib/i18n";
 import { describeStored } from "@/lib/backendError";
 import { DndIndicator } from "./DndMenu";
 
 type Icon = NavItemData["icon"];
 
-/** Dépôt d'une conversation glissée depuis la liste : `onDrop` reçoit son identifiant. */
-function NavItem({ icon: Icon, label, count, active, onClick, onDrop }: { icon: Icon; label: string; count?: number; active: boolean; onClick: () => void; onDrop?: (threadIds: number[]) => void }) {
-  const [over, setOver] = useState(false);
-  const accepts = (e: DragEvent) => onDrop !== undefined && e.dataTransfer.types.includes(DRAG_TYPE);
+const ContactsNav = lazy(() => import("./contacts/ContactsNav").then((m) => ({ default: m.ContactsNav })));
+/** Chargé au survol du bouton « Contacts » : l'espace s'ouvre sans attente. */
+const loadContacts = () => void import("./contacts/ContactsView");
+
+/** Espaces de l'application (⌘1, ⌘3 comme Outlook ; l'agenda prendra ⌘2). */
+function ModuleSwitch() {
+  const { module, setModule } = useMail(useShallow((s) => ({ module: s.module, setModule: s.setModule })));
+  const items: { id: AppModule; icon: Icon; label: string; kbd: string; preload?: () => void }[] = [
+    { id: "mail", icon: Mail, label: t("sidebar:mail"), kbd: "mod+1" },
+    { id: "contacts", icon: Users, label: t("sidebar:contacts"), kbd: "mod+3", preload: loadContacts },
+  ];
   return (
-    <button
-      onClick={onClick}
-      data-drop={onDrop ? "" : undefined}
-      data-over={over ? "" : undefined}
-      onDragOver={(e) => { if (accepts(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; setOver(true); } }}
-      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false); }}
-      onDrop={(e) => {
-        setOver(false);
-        const ids = parseDragIds(e.dataTransfer.getData(DRAG_TYPE));
-        if (accepts(e) && ids.length > 0) { e.preventDefault(); onDrop?.(ids); }
-      }}
-      title={label}
-      aria-current={active ? "page" : undefined}
-      className={cn(
-        "nav-target press group flex h-[30px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium max-[1100px]:justify-center max-[1100px]:px-0",
-        active ? "bg-active text-fg" : "text-muted hover:bg-hover hover:text-fg",
-      )}
-    >
-      <Icon size={16} strokeWidth={active ? 2.1 : 1.8} className={cn("shrink-0", active && "text-accent")} />
-      <span className="flex-1 truncate max-[1100px]:hidden">{label}</span>
-      {count ? <span className={cn("tnum text-[11px] font-semibold max-[1100px]:hidden", active ? "text-fg" : "text-faint")}>{count}</span> : null}
-    </button>
+    <div role="tablist" aria-label={t("sidebar:spaces")} className="mx-2.5 mb-2 flex gap-0.5 rounded-lg bg-hover p-0.5 max-[1100px]:flex-col">
+      {items.map(({ id, icon: Icon, label, kbd, preload }) => (
+        <Tip key={id} label={label} kbd={kbd} side="bottom">
+          <button role="tab" aria-selected={module === id} onClick={() => setModule(id)} onPointerEnter={preload} onFocus={preload}
+            className={cn("press flex h-7 flex-1 items-center justify-center gap-1.5 rounded-md text-[12.5px] font-medium", module === id ? "bg-bg text-fg shadow-card" : "text-muted hover:text-fg")}>
+            <Icon size={14} /> <span className="max-[1100px]:hidden">{label}</span>
+          </button>
+        </Tip>
+      ))}
+    </div>
   );
 }
 
@@ -165,23 +161,6 @@ function FolderSection({ title, hint, icon, folders, targets, newLabel, header, 
   );
 }
 
-function NameInput({ value, onChange, onDone, onCancel }: { value: string; onChange(v: string): void; onDone(): void; onCancel(): void }) {
-  return (
-    <input
-      autoFocus
-      value={value}
-      maxLength={80}
-      aria-label={t("sidebar:folderName")}
-      onChange={(e) => onChange(e.target.value)}
-      onBlur={onDone}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") onDone();
-        else if (e.key === "Escape") { e.stopPropagation(); onCancel(); }
-      }}
-      className="selectable my-px h-[30px] w-full rounded-md border border-accent/60 bg-bg px-2.5 text-[13px] outline-none ring-[3px] ring-accent-soft"
-    />
-  );
-}
 
 /** Comment activer le chiffrement du disque, selon le système. */
 const enableEncryption = () => t(isMac ? "sidebar:encrypt.mac" : isWindows ? "sidebar:encrypt.windows" : "sidebar:encrypt.linux");
@@ -203,7 +182,7 @@ function DiskEncryptionBadge() {
 }
 
 export function Sidebar() {
-  const { accounts, folders, accountFilter, view, setView, setAccount, openSettings, backend, moveTo, moveToFolder, scheduledCount, setScheduledOpen, lockEnabled, lockNow } = useMail(useShallow((s) => ({ lockEnabled: (s.lock?.method ?? "off") !== "off", lockNow: s.lockNow, scheduledCount: s.scheduled.length, setScheduledOpen: s.setScheduledOpen, moveTo: s.moveTo, moveToFolder: s.moveToFolder, accounts: s.accounts, folders: s.folders, accountFilter: s.accountFilter, view: s.view, setView: s.setView, setAccount: s.setAccount, openSettings: s.openSettings, backend: s.backend })));
+  const { module, accounts, folders, accountFilter, view, setView, setAccount, openSettings, backend, moveTo, moveToFolder, scheduledCount, setScheduledOpen, lockEnabled, lockNow } = useMail(useShallow((s) => ({ module: s.module, lockEnabled: (s.lock?.method ?? "off") !== "off", lockNow: s.lockNow, scheduledCount: s.scheduled.length, setScheduledOpen: s.setScheduledOpen, moveTo: s.moveTo, moveToFolder: s.moveToFolder, accounts: s.accounts, folders: s.folders, accountFilter: s.accountFilter, view: s.view, setView: s.setView, setAccount: s.setAccount, openSettings: s.openSettings, backend: s.backend })));
   const scoped = folders.filter((f) => f.accountId !== LOCAL_ACCOUNT && (!accountFilter || f.accountId === accountFilter));
   const localFolders = folders.filter((f) => f.accountId === LOCAL_ACCOUNT);
   const unread = (role: string) => scoped.filter((f) => f.role === role).reduce((n, f) => n + f.unreadCount, 0);
@@ -230,7 +209,9 @@ export function Sidebar() {
       {/* macOS : zone de glisser sous les feux tricolores en surimpression ; ailleurs, barre de titre native */}
       <div {...dragRegion} className={cn("shrink-0", isMac ? "h-[46px]" : "h-3")} />
 
-      <div className="px-2.5 pb-2">
+      <ModuleSwitch />
+
+      {module === "mail" && <div className="px-2.5 pb-2">
         <Dropdown.Root>
           <Dropdown.Trigger asChild>
             <button className="press flex h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left hover:bg-hover max-[1100px]:justify-center max-[1100px]:px-0">
@@ -266,17 +247,29 @@ export function Sidebar() {
             </Dropdown.Content>
           </Dropdown.Portal>
         </Dropdown.Root>
-      </div>
+      </div>}
 
-      <div className="px-2.5 pb-2">
+      {module === "contacts" ? (
+        <div className="px-2.5 pb-2">
+          <Tip label={t("contacts:new")} kbd="C" side="right">
+            <button onClick={() => void loadContactsStore().then((m) => m.useContacts.getState().startNew())} className="press flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-accent text-[13px] font-medium text-white shadow-card hover:opacity-90">
+              <UserPlus size={15} /> <span className="max-[1100px]:hidden">{t("contacts:new")}</span>
+            </button>
+          </Tip>
+        </div>
+      ) : <div className="px-2.5 pb-2">
         <Tip label={t("sidebar:newMessage")} kbd="C" side="right">
           <button onClick={() => useComposer.getState().compose()} onPointerEnter={() => void loadComposer()} onFocus={() => void loadComposer()} className="press flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-accent text-[13px] font-medium text-white shadow-card hover:opacity-90">
             <PenSquare size={15} /> <span className="max-[1100px]:hidden">{t("sidebar:newMessage")}</span>
           </button>
         </Tip>
-      </div>
+      </div>}
 
-      <nav className="min-h-0 flex-1 space-y-px overflow-y-auto px-2.5 pb-3" aria-label={t("sidebar:folders")}>
+      {module === "contacts" ? (
+        <nav className="min-h-0 flex-1 space-y-px overflow-y-auto px-2.5 pb-3" aria-label={t("sidebar:contacts")}>
+          <Suspense fallback={null}><ContactsNav /></Suspense>
+        </nav>
+      ) : <nav className="min-h-0 flex-1 space-y-px overflow-y-auto px-2.5 pb-3" aria-label={t("sidebar:folders")}>
         {NAV_MAILBOXES.map((i) => (
           <NavItem key={i.label} icon={i.icon} label={i.label} count={countFor(i)} active={sameView(view, i.view)} onClick={() => setView(i.view)} onDrop={dropFor(i.view)} />
         ))}
@@ -295,7 +288,7 @@ export function Sidebar() {
           header={<IconButton label={t("sidebar:import")} tooltipSide="right" onClick={() => useMail.getState().setImportOpen(true)}><Download size={14} /></IconButton>}
           view={view} setView={setView} moveToFolder={moveToFolder}
         />
-      </nav>
+      </nav>}
 
       <UpdateBanner />
 

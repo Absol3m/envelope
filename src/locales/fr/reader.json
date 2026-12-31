@@ -119,5 +119,7 @@
     "sent": "Réponse envoyée à {{organizer}} : {{status}}",
     "failed": "La réponse n'a pas pu être envoyée — {{error}}"
   },
-  "dragHint": "Glisser vers le bureau ou une autre application pour le copier"
+  "dragHint": "Glisser vers le bureau ou une autre application pour le copier",
+  "openContact": "Ouvrir la fiche du contact",
+  "addContact": "Ajouter aux contacts"
 }

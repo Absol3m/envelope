@@ -11,5 +11,9 @@
   "pgpFilter": "OpenPGP key",
   "smimePickTitle": "Choose a certificate file (PKCS#12)",
   "smimeFilter": "Certificate (PKCS#12)",
-  "sharePickTitle": "Files to send by link"
+  "sharePickTitle": "Files to send by link",
+  "vcardPickTitle": "Choose a contacts file (vCard)",
+  "vcardFilter": "Contacts (vCard)",
+  "photoPickTitle": "Choose a photo",
+  "photoFilter": "Image"
 }

@@ -43,6 +43,8 @@ async function settleBatch<T>(items: readonly T[], run: (item: T) => Promise<unk
 }
 
 
+export type AppModule = "mail" | "contacts";
+
 interface State {
   backend: Backend;
   ready: boolean;
@@ -77,6 +79,8 @@ interface State {
   /** `move` : la palette s'ouvre sur le choix d'un dossier de destination (touche V). */
   paletteMode: PaletteMode;
   settingsTab: SettingsTab | null;
+  /** Espace affiché : courrier ou carnet de contacts (l'agenda viendra s'y ajouter). */
+  module: AppModule;
   helpOpen: boolean;
   theme: ThemePref;
   colors: ColorsPref;
@@ -135,6 +139,7 @@ interface State {
   dismissToast(id: number): void;
   setPalette(open: boolean, mode?: PaletteMode): void;
   openSettings(tab: SettingsTab | null): void;
+  setModule(module: AppModule): void;
   setHelp(open: boolean): void;
   setTheme(t: ThemePref): void;
   setColors(c: ColorsPref): void;
@@ -353,6 +358,7 @@ export const useMail = create<State>((set, get) => {
     paletteOpen: false,
     paletteMode: "commands",
     settingsTab: null,
+    module: "mail",
     helpOpen: false,
     theme: parseTheme(pref.get("theme", "system")),
     colors: parseColors(pref.get("colors", "system")),
@@ -666,6 +672,7 @@ export const useMail = create<State>((set, get) => {
 
     setPalette: (paletteOpen, paletteMode = "commands") => set({ paletteOpen, paletteMode }),
     openSettings: (settingsTab) => set({ settingsTab }),
+    setModule: (module) => set({ module }),
     setHelp: (helpOpen) => set({ helpOpen }),
     setTheme(theme) {
       pref.set("theme", theme);

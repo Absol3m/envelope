@@ -1,9 +1,12 @@
-import { X } from "lucide-react";
+import { Users, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Addr, Backend } from "@/lib/api";
 import { parseRecipients, type Recipient } from "@/lib/compose";
 import { cn } from "@/lib/utils";
 import { t as tr } from "@/lib/i18n";
+
+/** Suggestion : une adresse, ou un groupe du carnet (développé en ses membres). */
+type Option = Addr & { members?: Addr[] };
 
 interface Props {
   label: string;
@@ -18,7 +21,7 @@ interface Props {
 export function RecipientField({ label, value, onChange, backend, accountId, autoFocus }: Props) {
   const [text, setText] = useState("");
   const [invalid, setInvalid] = useState(false);
-  const [options, setOptions] = useState<Addr[]>([]);
+  const [options, setOptions] = useState<Option[]>([]);
   const [active, setActive] = useState(0);
   const ref = useRef<HTMLInputElement>(null);
 
@@ -42,18 +45,22 @@ export function RecipientField({ label, value, onChange, backend, accountId, aut
     if (q.length < 2 || q.includes("<")) return setOptions([]);
     let stale = false;
     const t = setTimeout(() => {
-      backend.suggestContacts(accountId, q).then((r) => {
+      Promise.all([backend.suggestContacts(accountId, q), backend.suggestGroups(q).catch(() => [])]).then(([r, groups]) => {
         if (stale) return;
         const known = new Set(value.map((v) => v.address.toLowerCase()));
-        setOptions(r.filter((a) => !known.has(a.address.toLowerCase())));
+        const fresh = (list: Addr[]) => list.filter((a) => !known.has(a.address.toLowerCase()));
+        setOptions([
+          ...groups.filter((g) => fresh(g.members).length).map((g) => ({ name: g.name, address: `group:${g.id}`, members: g.members })),
+          ...fresh(r),
+        ]);
         setActive(0);
       }).catch(() => {});
     }, 120);
     return () => { stale = true; clearTimeout(t); };
   }, [text, accountId, backend]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const pick = (a: Addr) => {
-    add([{ address: a.address, name: a.name }]);
+  const pick = (a: Option) => {
+    add(a.members ?? [{ address: a.address, name: a.name }]);
     setText("");
     setOptions([]);
     setInvalid(false);
@@ -119,8 +126,17 @@ export function RecipientField({ label, value, onChange, backend, accountId, aut
                 onClick={() => pick(a)}
                 className={cn("flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left", i === active && "bg-hover")}
               >
-                <span className="truncate text-[13px] font-medium">{a.name || a.address}</span>
-                {a.name && <span className="truncate text-[11.5px] text-muted">{a.address}</span>}
+                {a.members ? (
+                  <>
+                    <span className="flex items-center gap-1.5 truncate text-[13px] font-medium"><Users size={13} className="shrink-0 text-accent" />{a.name}</span>
+                    <span className="truncate text-[11.5px] text-muted">{tr("composer:groupMembers", { count: a.members.length, names: a.members.map((m) => m.name || m.address).join(", ") })}</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="truncate text-[13px] font-medium">{a.name || a.address}</span>
+                    {a.name && <span className="truncate text-[11.5px] text-muted">{a.address}</span>}
+                  </>
+                )}
               </button>
             </li>
           ))}
