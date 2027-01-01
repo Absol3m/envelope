@@ -6,6 +6,7 @@ import { nthOf, weekdayOf } from "./calendarRepeat";
 import { addDays, dayOf, diffDays, nowIn, startOfWeek, systemTimeZone, wallAt, weekday, type Day } from "./days";
 import { t } from "./i18n";
 import { delay } from "./mockDelay";
+import { ftsTerms, phraseIn, wordsOf } from "./searchSpec";
 
 const c = (key: string) => t(`demo:calendar.${key}`);
 
@@ -128,7 +129,7 @@ function matches(r: Repeat, first: Day, day: Day): boolean {
 const summary = (e: DemoEvent) => e.summary ?? (e.key ? c(e.key) : "");
 
 function occurrence(e: DemoEvent, start: string, end: string, rid: Day, title = summary(e)): EventOccurrence {
-  return { eventId: e.id, calendarId: e.calendarId, comp: 0, summary: title, location: e.location ?? null, start, end, allDay: start.length === 10, recurring: !!e.repeat, cancelled: false, rid: e.repeat ? rid : null, invited: !own(e) };
+  return { eventId: e.id, calendarId: e.calendarId, comp: 0, summary: title, location: e.location ?? null, start, end, allDay: start.length === 10, recurring: !!e.repeat, cancelled: false, rid: e.repeat ? rid : null, invited: !own(e), busy: e.busy ?? !!e.time };
 }
 
 function occurrencesOn(day: Day): EventOccurrence[] {
@@ -144,6 +145,35 @@ function occurrencesOn(day: Day): EventOccurrence[] {
 }
 
 const find = (id: number) => EVENTS.find((x) => x.id === id);
+
+/** Recherche de la démo : mêmes règles que le moteur (`calendar_occurrences.json › searches`), repliage de la
+ *  recherche du courrier (`searchSpec.ts`). */
+function search(query: string, today: Day): EventOccurrence[] {
+  const terms = ftsTerms(query);
+  if (!terms) return [];
+  const found = new Set(EVENTS.filter((e) => {
+    if (!CALENDARS.some((k) => k.id === e.calendarId && k.visible)) return false;
+    const people = [e.organizer, ...(e.attendees ?? [])].flatMap((p) => (p ? [p.name ?? "", p.email] : []));
+    const fields = [summary(e), e.location ?? "", e.description ?? "", ...people].map(wordsOf);
+    return terms.every((t) => fields.some((f) => phraseIn(f, t)));
+  }).map((e) => e.id));
+  // Chaque jour des deux ans à venir (puis passés) n'est déplié qu'une fois pour tous les événements cherchés ; dans un
+  // jour, la plus tôt (à venir) ou la plus tard (passé).
+  const pick = (ids: Set<number>, step: 1 | -1) => {
+    const out = new Map<number, EventOccurrence>();
+    for (let i = 0, day = step === 1 ? today : addDays(today, -1); i < 732 && out.size < ids.size; i++, day = addDays(day, step)) {
+      const list = occurrencesOn(day).filter((o) => ids.has(o.eventId)).sort((a, b) => step * a.start.localeCompare(b.start));
+      for (const o of list) if (!out.has(o.eventId)) out.set(o.eventId, o);
+    }
+    return out;
+  };
+  const upcoming = pick(found, 1);
+  const past = pick(new Set([...found].filter((id) => !upcoming.has(id))), -1);
+  return [
+    ...[...upcoming.values()].sort((a, b) => a.start.localeCompare(b.start)),
+    ...[...past.values()].sort((a, b) => b.start.localeCompare(a.start)),
+  ].slice(0, 50); // comme le moteur (`SEARCH_LIMIT`)
+}
 const missing = () => Promise.reject(new Error(t("demo:unavailable")));
 
 /** Champs d'un brouillon (le premier jour est celui de son début) ; participants : ceux du brouillon (avec la réponse
@@ -179,7 +209,7 @@ export function demoAddInvite(i: Invite): number {
   return id;
 }
 
-export const demoCalendar: Pick<Backend, "calendars" | "createCalendar" | "updateCalendar" | "deleteCalendar" | "calendarOccurrences" | "eventDetail" | "createEvent" | "updateEvent" | "deleteEvent" | "respondToEvent" | "importIcs" | "exportIcs"> = {
+export const demoCalendar: Pick<Backend, "calendars" | "createCalendar" | "updateCalendar" | "deleteCalendar" | "calendarOccurrences" | "searchEvents" | "eventDetail" | "createEvent" | "updateEvent" | "deleteEvent" | "respondToEvent" | "importIcs" | "exportIcs"> = {
   calendars: () => delay(CALENDARS.map(({ key, ...k }) => ({ ...k, name: key ? c(key) : k.name, count: EVENTS.filter((e) => e.calendarId === k.id).length }))),
   createCalendar: (name, color) => { const id = nextCalendar++; CALENDARS.push({ id, syncAccountId: null, name, color, visible: true, readOnly: false, deletable: true, count: 0 }); return delay(id); },
   updateCalendar: (id, { name, color, visible }) => {
@@ -194,6 +224,7 @@ export const demoCalendar: Pick<Backend, "calendars" | "createCalendar" | "updat
     for (let day = addDays(from, -7); day < to; day = addDays(day, 1)) out.push(...occurrencesOn(day).filter((o) => (o.allDay ? o.end > from : day >= from)));
     return delay(out.sort((a, b) => a.start.localeCompare(b.start)));
   },
+  searchEvents: (query, today) => delay(search(query, today)),
   eventDetail: (id) => {
     const e = find(id);
     if (!e) return missing();

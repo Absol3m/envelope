@@ -25,5 +25,7 @@
   "spaces": "Courrier, agenda, contacts",
   "calendarNew": "Nouvel événement",
   "calendarEdit": "Modifier l'événement",
-  "calendarDelete": "Supprimer l'événement"
+  "calendarDelete": "Supprimer l'événement",
+  "calendarQuickAdd": "Saisie rapide",
+  "calendarSearch": "Rechercher des événements"
 }

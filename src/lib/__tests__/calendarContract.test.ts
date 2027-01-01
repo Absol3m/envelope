@@ -9,9 +9,10 @@ import { demoCalendar } from "../mockCalendar";
 interface Scenario {
   tz: string;
   calendars: { key: string; visible: boolean }[];
-  events: { key: string; calendar: string; allDay?: boolean; start: string; end: string; repeat: Repeat | null }[];
+  events: { key: string; calendar: string; summary?: string; location?: string; description?: string; allDay?: boolean; start: string; end: string; repeat: Repeat | null }[];
   changes: { event: string; occurrence: string; move?: [string, string]; delete?: boolean }[];
   queries: { name: string; from: string; to: string; expect: [string, string, string][] }[];
+  searches: { name: string; query: string; today: string; expect: [string, string][] }[];
 }
 const scenario = JSON.parse(readFileSync(join(__dirname, "../../../src-tauri/tests/contract/calendar_occurrences.json"), "utf8")) as Scenario;
 
@@ -27,7 +28,7 @@ describe("occurrences de l'agenda : contrat moteur / démo", async () => {
   }
   const events = new Map<string, { id: number; e: Scenario["events"][number] }>();
   const draft = (e: Scenario["events"][number], start: string, end: string): EventDraft => ({
-    calendarId: calendars.get(e.calendar)!, summary: e.key, location: null, description: null, url: null, allDay: !!e.allDay,
+    calendarId: calendars.get(e.calendar)!, summary: e.summary ?? e.key, location: e.location ?? null, description: e.description ?? null, url: null, allDay: !!e.allDay,
     start, end, timezone: e.allDay ? null : tz, repeat: e.repeat, alarms: [], busy: true, organizer: null, attendees: [],
   });
   for (const e of scenario.events) events.set(e.key, { id: await demoCalendar.createEvent(draft(e, e.start, e.end), tz, texts), e });
@@ -48,6 +49,12 @@ describe("occurrences de l'agenda : contrat moteur / démo", async () => {
       const got = (await demoCalendar.calendarOccurrences(q.from, q.to, tz)).filter(mine)
         .map((o): [string, string, string] => [names.get(o.eventId)!, o.start, o.end])
         .sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]));
+      expect(got).toEqual(q.expect);
+    });
+  }
+  for (const q of scenario.searches) {
+    it(`recherche : ${q.name}`, async () => {
+      const got = (await demoCalendar.searchEvents(q.query, q.today, tz)).filter(mine).map((o) => [names.get(o.eventId)!, o.start]);
       expect(got).toEqual(q.expect);
     });
   }

@@ -23,4 +23,8 @@ rid: string | null,
 /**
  * Invitation reçue (organisée par quelqu'un d'autre) : ses heures ne se changent pas ici.
  */
-invited: boolean, };
+invited: boolean, 
+/**
+ * Occupé (`TRANSP:OPAQUE`, par défaut) ou libre.
+ */
+busy: boolean, };

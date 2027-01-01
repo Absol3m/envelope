@@ -21,5 +21,6 @@
   "close": "Close",
   "loading": "Loading",
   "cancel": "Cancel",
-  "actionDropped": "An action made offline was refused by the server and has been abandoned — {{error}}"
+  "actionDropped": "An action made offline was refused by the server and has been abandoned — {{error}}",
+  "clearSearch": "Clear search"
 }

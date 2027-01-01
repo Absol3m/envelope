@@ -61,7 +61,7 @@ describe("glisser", () => {
 describe("invitations", () => {
   it("participants repris seulement pour un événement qu'on organise ; textes des messages", async () => {
     const { draftOf, inviteTexts } = await import("../calendar");
-    const occ = { eventId: 1, calendarId: 1, comp: 0, summary: "Point", location: null, start: "2026-03-02T09:00", end: "2026-03-02T10:00", allDay: false, recurring: false, cancelled: false, rid: null, invited: false };
+    const occ = { eventId: 1, calendarId: 1, comp: 0, summary: "Point", location: null, start: "2026-03-02T09:00", end: "2026-03-02T10:00", allDay: false, recurring: false, cancelled: false, rid: null, invited: false, busy: true };
     const detail = {
       id: 1, calendarId: 1, summary: "Point", location: "Salle 3", description: null, url: null, repeat: null, timezone: "Europe/Paris", alarms: [], busy: true, readOnly: false,
       organizer: { email: "alice@a.org", name: "Alice" }, attendees: [{ email: "bob@b.org", name: null, status: "accepted" as const }], own: true, me: null,

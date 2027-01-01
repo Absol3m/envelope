@@ -7,8 +7,7 @@
 
 use calcard::common::timezone::Tz;
 use calcard::icalendar::{
-    ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarEntry, ICalendarMethod,
-    ICalendarParameter, ICalendarParameterName, ICalendarParameterValue,
+    ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarMethod, ICalendarParameter,
     ICalendarParticipationStatus, ICalendarProperty, ICalendarStatus, ICalendarValue,
 };
 use chrono::DateTime;
@@ -20,6 +19,8 @@ use crate::error::{AppError, Result};
 use crate::mail::account::Account;
 use crate::AppState;
 use envelope_core::attachment::{is_calendar, CALENDAR_MAX};
+pub(crate) use envelope_core::calendar::ics::{address, attendees, person, text};
+pub use envelope_core::calendar::ics::{Attendee, PartStat, Person};
 /// Participants détaillés au plus (une invitation à toute une entreprise en compte des milliers).
 const MAX_ATTENDEES: usize = 100;
 
@@ -37,18 +38,6 @@ pub enum InviteMethod {
     /// Événement publié, sans réponse attendue.
     Publish,
     Other,
-}
-
-/// Participation d'une personne.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub enum PartStat {
-    NeedsAction,
-    Accepted,
-    Tentative,
-    Declined,
-    Delegated,
 }
 
 /// Réponse qu'on peut envoyer (et qu'on garde en base, `invite_replies.partstat`).
@@ -81,24 +70,6 @@ pub struct When {
     /// Millisecondes depuis l'époque.
     pub at: i64,
     pub floating: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct Person {
-    pub email: String,
-    pub name: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct Attendee {
-    #[serde(flatten)]
-    #[ts(flatten)]
-    pub person: Person,
-    pub status: PartStat,
 }
 
 /// Invitation jointe à un message, telle que l'interface l'affiche.
@@ -141,63 +112,6 @@ struct Parsed {
     uid: String,
     recurrence_id: String,
     sequence: i64,
-}
-
-pub(crate) fn text(comp: &ICalendarComponent, prop: ICalendarProperty) -> Option<String> {
-    comp.property(&prop)
-        .and_then(|e| e.values.first())
-        .and_then(ICalendarValue::as_text)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
-fn param_text<'a>(entry: &'a ICalendarEntry, name: &ICalendarParameterName) -> Option<&'a str> {
-    entry
-        .parameter(name)
-        .and_then(ICalendarParameterValue::as_text)
-}
-
-/// Adresse d'un `ORGANIZER` / `ATTENDEE` (`mailto:` retiré), en minuscules ; rien si ce n'est pas une adresse.
-pub(crate) fn address(entry: &ICalendarEntry) -> Option<String> {
-    entry
-        .calendar_address()
-        .map(str::trim)
-        .filter(|a| a.contains('@'))
-        .map(str::to_ascii_lowercase)
-}
-
-pub(crate) fn person(entry: &ICalendarEntry) -> Option<Person> {
-    Some(Person {
-        email: address(entry)?,
-        name: param_text(entry, &ICalendarParameterName::Cn)
-            .map(str::trim)
-            .filter(|n| !n.is_empty())
-            .map(str::to_string),
-    })
-}
-
-/// Participants d'un événement (ceux sans adresse sont ignorés).
-pub(crate) fn attendees(comp: &ICalendarComponent) -> Vec<Attendee> {
-    comp.properties(&ICalendarProperty::Attendee)
-        .filter_map(|e| {
-            Some(Attendee {
-                person: person(e)?,
-                status: partstat(e),
-            })
-        })
-        .collect()
-}
-
-fn partstat(entry: &ICalendarEntry) -> PartStat {
-    use ICalendarParticipationStatus as S;
-    match entry.parameter(&ICalendarParameterName::Partstat) {
-        Some(ICalendarParameterValue::Partstat(S::Accepted)) => PartStat::Accepted,
-        Some(ICalendarParameterValue::Partstat(S::Tentative)) => PartStat::Tentative,
-        Some(ICalendarParameterValue::Partstat(S::Declined)) => PartStat::Declined,
-        Some(ICalendarParameterValue::Partstat(S::Delegated)) => PartStat::Delegated,
-        _ => PartStat::NeedsAction,
-    }
 }
 
 fn when(dt: &DateTime<Tz>) -> When {
@@ -342,8 +256,9 @@ pub(crate) fn reply_ics(
     ));
     let cn = source
         .properties(&P::Attendee)
-        .find(|e| address(e).as_deref() == Some(me))
-        .and_then(|e| param_text(e, &ICalendarParameterName::Cn).map(str::to_string));
+        .filter_map(person)
+        .find(|p| p.email == me)
+        .and_then(|p| p.name);
     let mut params = vec![ICalendarParameter::partstat(reply.status())];
     if let Some(cn) = cn {
         params.push(ICalendarParameter::cn(cn));

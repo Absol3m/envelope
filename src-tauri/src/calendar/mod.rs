@@ -14,11 +14,9 @@ pub mod sync;
 
 pub use scheduling::Notice;
 
-use std::str::FromStr;
-
 use calcard::common::timezone::Tz;
 use calcard::icalendar::{ICalendar, ICalendarProperty};
-use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{SqliteConnection, SqlitePool};
 use ts_rs::TS;
@@ -26,68 +24,14 @@ use ts_rs::TS;
 use crate::error::{AppError, Result};
 use crate::invite::{Attendee, Person};
 
-/// Agenda local créé par la migration 0046 : jamais supprimé.
-pub const DEFAULT_CALENDAR: i64 = 1;
+pub use envelope_core::calendar::{
+    calendars, display_tz, invited, occurrences, ours, search, Calendar, EventOccurrence,
+    DEFAULT_CALENDAR, FLOATING_MARGIN,
+};
+
 /// Fichier `.ics` importé au plus.
 pub const IMPORT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 const IMPORT_MAX_EVENTS: usize = 100_000;
-/// Marge des bornes d'index : une heure flottante y est lue comme UTC, elle peut tomber jusqu'à 14 h de part et
-/// d'autre dans le fuseau d'affichage.
-const FLOATING_MARGIN: i64 = 15 * 3600;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS, sqlx::FromRow)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct Calendar {
-    pub id: i64,
-    /// Compte qui le synchronise ; `None` : agenda sur cet appareil.
-    pub sync_account_id: Option<String>,
-    /// `None` : nom par défaut (traduit par l'interface).
-    pub name: Option<String>,
-    /// `#rrggbb`.
-    pub color: String,
-    pub visible: bool,
-    pub read_only: bool,
-    /// Faux pour l'agenda par défaut et ceux d'un compte (retirés avec le compte).
-    pub deletable: bool,
-    pub count: i64,
-}
-
-/// Occurrence d'un événement dans une période, en heure murale du fuseau demandé.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct EventOccurrence {
-    pub event_id: i64,
-    pub calendar_id: i64,
-    /// Composant de l'objet (événement principal ou exception) : à rendre à `event_detail`.
-    pub comp: u32,
-    pub summary: String,
-    pub location: Option<String>,
-    /// `AAAA-MM-JJ` (journée entière) ou `AAAA-MM-JJTHH:MM`.
-    pub start: String,
-    /// Exclue, même format que `start`.
-    pub end: String,
-    pub all_day: bool,
-    pub recurring: bool,
-    pub cancelled: bool,
-    /// Origine de l'occurrence dans sa série (`RECURRENCE-ID`) : à rendre pour la modifier ou la supprimer seule.
-    pub rid: Option<String>,
-    /// Invitation reçue (organisée par quelqu'un d'autre) : ses heures ne se changent pas ici.
-    pub invited: bool,
-}
-
-/// Une de nos adresses (`mine` : celles des comptes et de leurs alias, voir `account::addresses`) ?
-pub(crate) fn ours(mine: &[String], email: &str) -> bool {
-    mine.iter().any(|m| m.eq_ignore_ascii_case(email.trim()))
-}
-
-/// Organisé par quelqu'un d'autre : une invitation reçue.
-fn invited(c: &calcard::icalendar::ICalendarComponent, mine: &[String]) -> bool {
-    c.property(&ICalendarProperty::Organizer)
-        .and_then(crate::invite::address)
-        .is_some_and(|o| !ours(mine, o.as_str()))
-}
 
 /// Détail d'un événement (le texte vient de l'organisateur ou d'un fichier : affiché comme texte, jamais en HTML).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -143,32 +87,8 @@ fn read_only() -> AppError {
     AppError::Invalid(msg!("calendar.read_only", "this calendar is read-only"))
 }
 
-/// Instant d'une heure murale dans ce fuseau (dans un saut d'heure d'été : l'instant qui suit).
-fn instant(tz: &Tz, at: NaiveDateTime) -> DateTime<Utc> {
-    tz.from_local_datetime(&at)
-        .earliest()
-        .or_else(|| {
-            tz.from_local_datetime(&(at + chrono::TimeDelta::hours(1)))
-                .earliest()
-        })
-        .map(|d| d.with_timezone(&Utc))
-        .unwrap_or_else(|| at.and_utc())
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 // Agendas
-
-pub async fn calendars(db: &SqlitePool) -> Result<Vec<Calendar>> {
-    Ok(sqlx::query_as(
-        "SELECT c.id, c.sync_account_id, c.name, c.color, c.visible, c.read_only, \
-                (c.id <> ? AND c.sync_account_id IS NULL) AS deletable, \
-                (SELECT COUNT(*) FROM events e WHERE e.calendar_id = c.id) AS count \
-         FROM calendars c ORDER BY c.sync_account_id IS NOT NULL, c.sync_account_id, c.name, c.id",
-    )
-    .bind(DEFAULT_CALENDAR)
-    .fetch_all(db)
-    .await?)
-}
 
 fn clean_name(name: &str) -> Result<String> {
     let name = name.trim();
@@ -267,12 +187,12 @@ pub(crate) async fn store(
     let idx = ics::index(cal);
     Ok(sqlx::query_scalar(
         "INSERT INTO events (calendar_id, uid, ics, summary, location, first_start, last_end, recurring, updated_at, \
-           dirty, has_alarms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, \
-           (SELECT sync_account_id IS NOT NULL FROM calendars WHERE id = ?1), ?10) \
+           dirty, has_alarms, description, people) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, \
+           (SELECT sync_account_id IS NOT NULL FROM calendars WHERE id = ?1), ?10, ?11, ?12) \
          ON CONFLICT (calendar_id, uid) DO UPDATE SET ics = excluded.ics, summary = excluded.summary, \
            location = excluded.location, first_start = excluded.first_start, last_end = excluded.last_end, \
            recurring = excluded.recurring, updated_at = excluded.updated_at, dirty = excluded.dirty, \
-           has_alarms = excluded.has_alarms \
+           has_alarms = excluded.has_alarms, description = excluded.description, people = excluded.people \
          RETURNING id",
     )
     .bind(calendar_id)
@@ -285,13 +205,15 @@ pub(crate) async fn store(
     .bind(idx.recurring)
     .bind(crate::address_book::now_rfc3339())
     .bind(idx.has_alarms)
+    .bind(&idx.description)
+    .bind(&idx.people)
     .fetch_one(&mut *conn)
     .await?)
 }
 
 /// Version des règles d'index (`ics::index`) : à augmenter quand elles changent. Une migration SQL ne sait pas
 /// relire l'iCalendar ; les événements indexés avec une version antérieure sont donc recalculés au démarrage.
-const INDEX_VERSION: i64 = 3;
+const INDEX_VERSION: i64 = 4;
 const INDEX_VERSION_KEY: &str = "calendar.index_version";
 
 /// Recalcule l'index des événements si les règles ont changé depuis leur enregistrement ; rend le nombre recalculé.
@@ -313,8 +235,8 @@ pub async fn reindex_if_needed(db: &SqlitePool) -> Result<usize> {
         };
         let idx = ics::index(&cal);
         sqlx::query(
-            "UPDATE events SET summary = ?, location = ?, first_start = ?, last_end = ?, recurring = ?, has_alarms = ? \
-             WHERE id = ?",
+            "UPDATE events SET summary = ?, location = ?, first_start = ?, last_end = ?, recurring = ?, has_alarms = ?, \
+               description = ?, people = ? WHERE id = ?",
         )
         .bind(&idx.summary)
         .bind(&idx.location)
@@ -322,6 +244,8 @@ pub async fn reindex_if_needed(db: &SqlitePool) -> Result<usize> {
         .bind(idx.last_end)
         .bind(idx.recurring)
         .bind(idx.has_alarms)
+        .bind(&idx.description)
+        .bind(&idx.people)
         .bind(id)
         .execute(&mut *tx)
         .await?;
@@ -333,91 +257,6 @@ pub async fn reindex_if_needed(db: &SqlitePool) -> Result<usize> {
         .await?;
     tx.commit().await?;
     Ok(rows.len())
-}
-
-#[derive(sqlx::FromRow)]
-struct Row {
-    id: i64,
-    calendar_id: i64,
-    ics: String,
-    summary: String,
-    location: Option<String>,
-    recurring: bool,
-}
-
-/// Occurrences des agendas visibles entre deux dates (la seconde exclue), en heure murale de `tz`.
-pub async fn occurrences(
-    db: &SqlitePool,
-    from: NaiveDate,
-    to: NaiveDate,
-    tz: &str,
-    mine: &[String],
-) -> Result<Vec<EventOccurrence>> {
-    Ok(with_busy(db, from, to, tz, mine)
-        .await?
-        .into_iter()
-        .map(|(o, _)| o)
-        .collect())
-}
-
-/// Occurrences, chacune avec sa disponibilité (occupé : `TRANSP:OPAQUE`, par défaut).
-async fn with_busy(
-    db: &SqlitePool,
-    from: NaiveDate,
-    to: NaiveDate,
-    tz: &str,
-    mine: &[String],
-) -> Result<Vec<(EventOccurrence, bool)>> {
-    let tz = Tz::from_str(tz).unwrap_or(Tz::UTC);
-    let from_utc = instant(&tz, from.and_time(chrono::NaiveTime::MIN));
-    let to_utc = instant(&tz, to.and_time(chrono::NaiveTime::MIN));
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT e.id, e.calendar_id, e.ics, e.summary, e.location, e.recurring FROM events e \
-         JOIN calendars c ON c.id = e.calendar_id \
-         WHERE c.visible = 1 AND e.first_start < ? AND (e.last_end IS NULL OR e.last_end > ?)",
-    )
-    .bind(to_utc.timestamp() + FLOATING_MARGIN)
-    .bind(from_utc.timestamp() - FLOATING_MARGIN)
-    .fetch_all(db)
-    .await?;
-    let mut out = Vec::new();
-    for row in rows {
-        let Ok(cal) = ICalendar::parse(&row.ics) else {
-            continue;
-        };
-        let is_invited = ics::master(&cal).is_some_and(|m| invited(m, mine));
-        for o in ics::occurrences(&cal, tz, from_utc, to_utc) {
-            let comp = cal.component_by_id(o.comp);
-            let busy = comp.is_none_or(|c| {
-                c.transparency() != Some(&calcard::icalendar::ICalendarTransparency::Transparent)
-            });
-            let own = |p| comp.and_then(|c| crate::invite::text(c, p));
-            let fmt = if o.all_day {
-                "%Y-%m-%d"
-            } else {
-                "%Y-%m-%dT%H:%M"
-            };
-            out.push((
-                EventOccurrence {
-                    event_id: row.id,
-                    calendar_id: row.calendar_id,
-                    comp: o.comp,
-                    summary: own(ICalendarProperty::Summary).unwrap_or_else(|| row.summary.clone()),
-                    location: own(ICalendarProperty::Location).or_else(|| row.location.clone()),
-                    start: o.start.format(fmt).to_string(),
-                    end: o.end.format(fmt).to_string(),
-                    all_day: o.all_day,
-                    recurring: row.recurring,
-                    cancelled: o.cancelled,
-                    rid: o.rid,
-                    invited: is_invited,
-                },
-                busy,
-            ));
-        }
-    }
-    out.sort_by(|(a, _), (b, _)| (&a.start, &a.end).cmp(&(&b.start, &b.end)));
-    Ok(out)
 }
 
 /// Événements « occupé » (ni journées entières, ni annulés, ni `except`) qui chevauchent `[start, end)`, en heure
@@ -441,13 +280,12 @@ pub async fn busy_during(
     let (Some(a), Some(b)) = (wall(start), wall(end)) else {
         return Ok(vec![]);
     };
-    let list = with_busy(db, a.date(), b.date() + chrono::Days::new(1), tz, &[]).await?;
+    let list = occurrences(db, a.date(), b.date() + chrono::Days::new(1), zone, &[]).await?;
     let fmt = |d: NaiveDateTime| d.format("%Y-%m-%dT%H:%M").to_string();
     let (a, b) = (fmt(a), fmt(b));
     Ok(list
         .into_iter()
-        .filter(|(o, busy)| *busy && !o.all_day && !o.cancelled && Some(o.event_id) != except)
-        .map(|(o, _)| o)
+        .filter(|o| o.busy && !o.all_day && !o.cancelled && Some(o.event_id) != except)
         .filter(|o| o.start < b && o.end > a)
         .collect())
 }
@@ -463,19 +301,15 @@ pub async fn detail(db: &SqlitePool, id: i64, comp: u32, mine: &[String]) -> Res
     .ok_or_else(not_found)?;
     let cal = ICalendar::parse(&text).map_err(|_| not_found())?;
     let master = ics::master(&cal);
-    let comp_id = match cal.component_by_id(comp).filter(|c| ics::is_event(c)) {
-        Some(_) => comp,
-        None => ics::master_id(&cal).ok_or_else(not_found)? as u32,
-    };
-    let c = cal.component_by_id(comp_id).ok_or_else(not_found)?;
-    let t = |p| crate::invite::text(c, p);
-    let attendees = crate::invite::attendees(c);
+    let info =
+        envelope_core::calendar::info(id, calendar_id, &cal, Some(comp)).ok_or_else(not_found)?;
+    let c = cal.component_by_id(info.comp).ok_or_else(not_found)?;
     let own = !invited(c, mine);
     // Notre adresse parmi les participants d'une invitation reçue.
     let me = if own {
         None
     } else {
-        attendees
+        info.attendees
             .iter()
             .find(|a| ours(mine, &a.person.email))
             .map(|a| a.person.email.clone())
@@ -483,14 +317,12 @@ pub async fn detail(db: &SqlitePool, id: i64, comp: u32, mine: &[String]) -> Res
     Ok(EventDetail {
         id,
         calendar_id,
-        summary: t(ICalendarProperty::Summary).unwrap_or_default(),
-        location: t(ICalendarProperty::Location),
-        description: t(ICalendarProperty::Description),
-        url: t(ICalendarProperty::Url),
-        organizer: c
-            .property(&ICalendarProperty::Organizer)
-            .and_then(crate::invite::person),
-        attendees,
+        summary: info.summary,
+        location: info.location,
+        description: info.description,
+        url: info.url,
+        organizer: info.organizer,
+        attendees: info.attendees,
         repeat: master.and_then(|m| {
             let zone = edit::Form::of(m.property(&ICalendarProperty::Dtstart)).tz(&cal);
             ics::rrule(m).map(|r| ics::repeat(r, &zone))
@@ -499,7 +331,7 @@ pub async fn detail(db: &SqlitePool, id: i64, comp: u32, mine: &[String]) -> Res
             .property(&ICalendarProperty::Dtstart)
             .and_then(|e| e.tz_id())
             .map(str::to_string),
-        alarms: edit::alarms(&cal, comp_id),
+        alarms: edit::alarms(&cal, info.comp),
         busy: c.transparency() != Some(&calcard::icalendar::ICalendarTransparency::Transparent),
         read_only,
         own,
@@ -593,10 +425,6 @@ impl EventDraft {
                 .map(|o| (o, self.attendees.as_slice())),
         })
     }
-}
-
-fn display_tz(tz: &str) -> Tz {
-    Tz::from_str(tz).unwrap_or(Tz::UTC)
 }
 
 fn new_uid() -> String {
@@ -946,6 +774,7 @@ pub async fn export(db: &SqlitePool, calendar_id: i64) -> Result<(String, usize)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::{NaiveDate, TimeZone};
 
     async fn db() -> SqlitePool {
         crate::db::init_memory().await.expect("base")
@@ -969,7 +798,7 @@ mod tests {
             &db,
             day("2026-03-01"),
             day("2026-03-08"),
-            "Europe/Paris",
+            display_tz("Europe/Paris"),
             &[],
         )
         .await
@@ -1003,12 +832,16 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(
-            occurrences(&db, day("2026-03-01"), day("2026-03-08"), "UTC", &[])
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(occurrences(
+            &db,
+            day("2026-03-01"),
+            day("2026-03-08"),
+            display_tz("UTC"),
+            &[]
+        )
+        .await
+        .unwrap()
+        .is_empty());
         update_calendar(
             &db,
             DEFAULT_CALENDAR,
@@ -1028,12 +861,16 @@ mod tests {
         delete_event(&db, occ[0].event_id, None, edit::Scope::All, &[])
             .await
             .unwrap();
-        assert!(
-            occurrences(&db, day("2026-03-01"), day("2026-03-08"), "UTC", &[])
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(occurrences(
+            &db,
+            day("2026-03-01"),
+            day("2026-03-08"),
+            display_tz("UTC"),
+            &[]
+        )
+        .await
+        .unwrap()
+        .is_empty());
         assert!(delete_calendar(&db, DEFAULT_CALENDAR).await.is_err());
         assert!(clean_color("red").is_err());
     }
@@ -1082,9 +919,15 @@ ORGANIZER:mailto:alice@a.org\r\nATTENDEE:mailto:moi@x.fr\r\nEND:VEVENT\r\nEND:VC
         let id = file_by_uid(&db, "ext-1", put).await.unwrap().unwrap();
         // Une seconde lecture du même message ne change rien.
         assert_eq!(file_by_uid(&db, "ext-1", put).await.unwrap(), Some(id));
-        let all = occurrences(&db, day("2026-03-02"), day("2026-03-03"), paris, &[])
-            .await
-            .unwrap();
+        let all = occurrences(
+            &db,
+            day("2026-03-02"),
+            day("2026-03-03"),
+            display_tz(paris),
+            &[],
+        )
+        .await
+        .unwrap();
         assert_eq!(all.len(), 3);
         // Conflits : le rendez-vous « occupé », ni l'invitation elle-même ni l'événement « libre ».
         let at = |h: u32| crate::invite::When {
@@ -1132,9 +975,15 @@ ORGANIZER:mailto:alice@a.org\r\nATTENDEE:mailto:moi@x.fr\r\nEND:VEVENT\r\nEND:VC
         let (id, notices) = create_event(&db, &d, paris, &[]).await.unwrap();
         assert!(notices.is_empty());
         let week = |o: &[EventOccurrence]| o.iter().map(|o| o.start.clone()).collect::<Vec<_>>();
-        let all = occurrences(&db, day("2026-03-01"), day("2026-04-01"), paris, &[])
-            .await
-            .unwrap();
+        let all = occurrences(
+            &db,
+            day("2026-03-01"),
+            day("2026-04-01"),
+            display_tz(paris),
+            &[],
+        )
+        .await
+        .unwrap();
         assert_eq!(all.len(), 4);
         let detail = detail(&db, id, all[0].comp, &[]).await.unwrap();
         assert_eq!(detail.alarms, vec![edit::Alarm { minutes: 30 }]);
@@ -1158,9 +1007,15 @@ ORGANIZER:mailto:alice@a.org\r\nATTENDEE:mailto:moi@x.fr\r\nEND:VEVENT\r\nEND:VC
         let mut tail = d.clone();
         tail.calendar_id = other;
         (tail.start, tail.end) = ("2026-03-16T20:00".into(), "2026-03-16T21:00".into());
-        let all = occurrences(&db, day("2026-03-01"), day("2026-04-01"), paris, &[])
-            .await
-            .unwrap();
+        let all = occurrences(
+            &db,
+            day("2026-03-01"),
+            day("2026-04-01"),
+            display_tz(paris),
+            &[],
+        )
+        .await
+        .unwrap();
         let (new_id, _) = update_event(
             &db,
             id,
@@ -1173,9 +1028,15 @@ ORGANIZER:mailto:alice@a.org\r\nATTENDEE:mailto:moi@x.fr\r\nEND:VEVENT\r\nEND:VC
         .await
         .unwrap();
         assert_ne!(new_id, id);
-        let all = occurrences(&db, day("2026-03-01"), day("2026-04-01"), paris, &[])
-            .await
-            .unwrap();
+        let all = occurrences(
+            &db,
+            day("2026-03-01"),
+            day("2026-04-01"),
+            display_tz(paris),
+            &[],
+        )
+        .await
+        .unwrap();
         assert_eq!(
             week(&all),
             [
@@ -1192,9 +1053,15 @@ ORGANIZER:mailto:alice@a.org\r\nATTENDEE:mailto:moi@x.fr\r\nEND:VEVENT\r\nEND:VC
         delete_event(&db, id, all[0].rid.as_deref(), edit::Scope::All, &[])
             .await
             .unwrap();
-        let all = occurrences(&db, day("2026-03-01"), day("2026-04-01"), paris, &[])
-            .await
-            .unwrap();
+        let all = occurrences(
+            &db,
+            day("2026-03-01"),
+            day("2026-04-01"),
+            display_tz(paris),
+            &[],
+        )
+        .await
+        .unwrap();
         assert_eq!(week(&all), ["2026-03-16T20:00"]);
         // Fin avant début, lien non web : refusés.
         assert!(create_event(
@@ -1234,12 +1101,63 @@ ORGANIZER:mailto:alice@a.org\r\nATTENDEE:mailto:moi@x.fr\r\nEND:VEVENT\r\nEND:VC
             .unwrap();
         assert_eq!(summaries, ["Café", "Plus tard"]);
         assert_eq!(
-            occurrences(&db, day("2026-03-01"), day("2026-03-08"), "UTC", &[])
-                .await
-                .unwrap()
-                .len(),
+            occurrences(
+                &db,
+                day("2026-03-01"),
+                day("2026-03-08"),
+                display_tz("UTC"),
+                &[]
+            )
+            .await
+            .unwrap()
+            .len(),
             3
         );
+    }
+
+    /// Recherche sur les participants et les notes, tenue à jour par la réindexation (événements d'avant la
+    /// migration 0049 : leurs notes et participants n'étaient pas indexés).
+    #[tokio::test]
+    async fn recherche_participants_notes_et_reindexation() {
+        let db = db().await;
+        reindex_if_needed(&db).await.unwrap();
+        let text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:r1\r\nDTSTART:20260310T090000Z\r\nDURATION:PT1H\r\nSUMMARY:Revue\r\nDESCRIPTION:Budget trimestriel\r\nORGANIZER;CN=Jérôme Dupont:mailto:jerome@example.org\r\nATTENDEE;CN=Anaïs:mailto:anais@example.org\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        import(&db, DEFAULT_CALENDAR, text).await.unwrap();
+        let found = |q: &'static str| {
+            let db = db.clone();
+            async move {
+                search(&db, q, day("2026-03-01"), display_tz("UTC"), &[], 10)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|o| o.summary)
+                    .collect::<Vec<_>>()
+            }
+        };
+        for q in ["jerome", "anais@example", "trimestr", "REVUE budget"] {
+            assert_eq!(found(q).await, ["Revue"], "{q}");
+        }
+        assert!(found("inconnu").await.is_empty());
+        assert!(found("\"*:").await.is_empty(), "syntaxe FTS neutralisée");
+        // Index d'avant (sans notes ni participants) : complété au démarrage suivant.
+        sqlx::query("UPDATE events SET description = NULL, people = ''")
+            .execute(&db)
+            .await
+            .unwrap();
+        assert!(found("jerome").await.is_empty());
+        sqlx::query("UPDATE settings SET value = '3' WHERE key = ?")
+            .bind(INDEX_VERSION_KEY)
+            .execute(&db)
+            .await
+            .unwrap();
+        reindex_if_needed(&db).await.unwrap();
+        assert_eq!(found("jerome").await, ["Revue"]);
+        // Supprimé : plus trouvé.
+        sqlx::query("DELETE FROM events")
+            .execute(&db)
+            .await
+            .unwrap();
+        assert!(found("revue").await.is_empty());
     }
 
     /// Mesure (à lancer à la main) : 300 répétitions quotidiennes sans fin commencées en 2010, lues sur une semaine.
@@ -1261,7 +1179,7 @@ ORGANIZER:mailto:alice@a.org\r\nATTENDEE:mailto:moi@x.fr\r\nEND:VEVENT\r\nEND:VC
             &db,
             day("2027-01-04"),
             day("2027-01-11"),
-            "Europe/Paris",
+            display_tz("Europe/Paris"),
             &[],
         )
         .await

@@ -74,6 +74,9 @@ importers:
       '@tiptap/starter-kit':
         specifier: ^3.35.3
         version: 3.35.3
+      chrono-node:
+        specifier: ^2.10.4
+        version: 2.10.4
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -1408,6 +1411,10 @@ packages:
 
   character-entities@2.0.2:
     resolution: {integrity: sha512-shx7oQ0Awen/BRIdkjkvz54PnEEI/EjwXDSIZp86/KKdbafHh1Df/RYGBhn4hbe2+uKC9FnT5UCEdyPz3ai9hQ==}
+
+  chrono-node@2.10.4:
+    resolution: {integrity: sha512-SCHAeyGBWpEjH8IaATBrDc3nuF43glrmtBc7k9VMKc7Z77g8+144T8C+ebRDAGYus2DhmTPUBYycihv4J5z9PQ==}
+    engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
 
   class-variance-authority@0.7.1:
     resolution: {integrity: sha512-Ka+9Trutv7G8M6WT6SeiRWz792K5qEqIGEGzXKhAE6xOWAY6pPH8U+9IY3oCMv6kqTmLsv7Xh/2w2RigkePMsg==}
@@ -3019,6 +3026,8 @@ snapshots:
   chai@6.3.0: {}
 
   character-entities@2.0.2: {}
+
+  chrono-node@2.10.4: {}
 
   class-variance-authority@0.7.1:
     dependencies:

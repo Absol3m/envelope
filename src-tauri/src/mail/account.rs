@@ -526,12 +526,7 @@ pub const LOCAL_ID: &str = "local";
 /// Nos adresses (comptes, alias et adresses d'agenda des comptes de synchro), en minuscules : de quoi reconnaître
 /// un événement qu'on organise.
 pub async fn addresses(pool: &SqlitePool) -> Result<Vec<String>> {
-    Ok(sqlx::query_scalar(
-        "SELECT lower(email) FROM accounts UNION SELECT lower(email) FROM identities \
-         UNION SELECT lower(j.value) FROM sync_accounts s, json_each(s.addresses) j WHERE s.addresses IS NOT NULL",
-    )
-    .fetch_all(pool)
-    .await?)
+    Ok(envelope_core::calendar::own_addresses(pool).await?)
 }
 
 /// Comptes de messagerie (le compte local n'est pas un compte : ni synchro, ni envoi, ni suppression).

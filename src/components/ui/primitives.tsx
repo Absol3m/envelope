@@ -1,5 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
+import { Search, X } from "lucide-react";
 import { forwardRef, type ButtonHTMLAttributes, type ComponentProps, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { avatarBackground, displayName, initials } from "@/lib/format";
@@ -100,6 +101,26 @@ export function Spinner({ size = 14 }: { size?: number }) {
 /** Styles partagés des champs et boutons de formulaire (surchargeables avec `cn`). */
 export const inputCls =
   "selectable h-9 w-full rounded-lg border border-border bg-bg px-3 text-[13px] outline-none transition-colors placeholder:text-faint focus:border-accent/60 focus:ring-[3px] focus:ring-accent-soft";
+/** Champ de recherche d'un espace (contacts, agenda) : loupe, bouton d'effacement ; Échap efface, puis quitte le champ. */
+export function SearchInput({ id, value, onChange, label, className }: { id: string; value: string; onChange: (v: string) => void; label: string; className?: string }) {
+  return (
+    <div className={cn("relative", className)}>
+      <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
+      <input id={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder={label} aria-label={label}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          if (value) { e.stopPropagation(); onChange(""); } else e.currentTarget.blur();
+        }}
+        className={cn(inputCls, "h-8 pl-8 pr-7")} />
+      {value && (
+        <button onClick={() => onChange("")} aria-label={tr("common:clearSearch")} className="press absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-faint hover:text-fg">
+          <X size={12} />
+        </button>
+      )}
+    </div>
+  );
+}
+
 const btnCls = "press inline-flex h-9 items-center justify-center gap-2 rounded-lg px-3.5 text-[13px] font-medium disabled:opacity-50";
 export const btnPrimary = `${btnCls} bg-accent text-accent-fg hover:bg-accent-hover shadow-card`;
 export const btnGhost = `${btnCls} border border-border bg-bg hover:bg-hover`;

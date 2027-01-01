@@ -82,7 +82,7 @@ Once installed, Envelope keeps itself up to date: it checks GitHub for new versi
 
 ## AI agents (MCP server)
 
-`envelope-mcp` gives an AI agent read access to your local mailbox. It is built on the official Rust MCP SDK (`rmcp`) and exposes five tools: `list_accounts`, `list_folders`, `search_emails`, `get_thread` and `summarize_thread`.
+`envelope-mcp` gives an AI agent read access to your local mailbox and calendar. It is built on the official Rust MCP SDK (`rmcp`) and exposes nine tools: `list_accounts`, `list_folders`, `search_emails`, `get_thread` and `summarize_thread` for mail; `list_calendars`, `list_events` (repeats expanded), `search_events` and `get_event` for the calendar.
 
 ```bash
 cargo build --release -p envelope-mcp --manifest-path src-tauri/Cargo.toml
@@ -90,8 +90,8 @@ claude mcp add envelope -- /path/to/envelope-mcp   # add --db PATH (or set ENVEL
 ```
 
 - **Read-only**: no tool modifies the database or sends mail.
-- **Prompt-injection aware**: email content is always flagged to the agent as untrusted input.
-- **One account only, if you want**: `--account <id or address>` hides every other account from the agent. This limits the MCP tools, not the disk: an agent that can also read files or run a shell can open the database directly.
+- **Prompt-injection aware**: email content and calendar events (invitations, subscribed calendars) are always flagged to the agent as untrusted input.
+- **One account only, if you want**: `--account <id or address>` hides every other account from the agent, and the calendar too (it belongs to no mail account). This limits the MCP tools, not the disk: an agent that can also read files or run a shell can open the database directly.
 - **Bounded output**: conversations, recipients, attachments and searches are size-limited, and spam and trash are never returned by `search_emails`. Text hidden in an HTML mail (invisible to you) can still reach the agent: that is why everything from a mail is flagged as untrusted.
 - **Respects the app lock**: it refuses to start while Envelope is locked, unless you pass `--allow-locked`.
 

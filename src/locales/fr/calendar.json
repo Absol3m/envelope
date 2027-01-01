@@ -198,5 +198,19 @@
     "cancelSubject": "Annulé : {{summary}}",
     "cancelBody": "« {{summary}} » est annulé."
   },
-  "add": "Ajouter un agenda"
+  "add": "Ajouter un agenda",
+  "search": "Rechercher des événements",
+  "noResults": "Aucun événement trouvé.",
+  "results": "Résultats de la recherche",
+  "upcoming": "À venir",
+  "past": "Passés",
+  "quickAdd": {
+    "title": "Saisie rapide",
+    "placeholder": "Déjeuner avec Paul demain 12h30 @ Café des Arts",
+    "hint": "Décrivez l'événement : un titre, un jour ou une heure, et un lieu après « @ ».",
+    "noDate": "Aucune date reconnue : l'éditeur s'ouvrira avec ce titre.",
+    "more": "Plus d'options",
+    "create": "Créer",
+    "edit": "Ouvrir l'éditeur"
+  }
 }

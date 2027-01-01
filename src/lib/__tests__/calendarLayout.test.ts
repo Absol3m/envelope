@@ -4,7 +4,7 @@ import { blocks, inLane, rangeOf, spans } from "../calendarLayout";
 import { addDays, addMonths, diffDays, firstDayOfWeek, minutesOf, startOfWeek, weekday } from "../days";
 
 const occ = (id: number, start: string, end: string): EventOccurrence => ({
-  eventId: id, calendarId: 1, comp: 0, summary: `e${id}`, location: null, start, end, allDay: start.length === 10, recurring: false, cancelled: false, rid: null, invited: false,
+  eventId: id, calendarId: 1, comp: 0, summary: `e${id}`, location: null, start, end, allDay: start.length === 10, recurring: false, cancelled: false, rid: null, invited: false, busy: true,
 });
 
 describe("dates civiles", () => {

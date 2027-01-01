@@ -2118,6 +2118,8 @@ dependencies = [
 name = "envelope-core"
 version = "0.1.0-alpha.3"
 dependencies = [
+ "calcard",
+ "chrono",
  "dirs",
  "serde",
  "serde_json",
@@ -2129,7 +2131,9 @@ dependencies = [
 name = "envelope-mcp"
 version = "0.1.0-alpha.3"
 dependencies = [
+ "chrono",
  "envelope-core",
+ "iana-time-zone",
  "rmcp",
  "serde",
  "serde_json",

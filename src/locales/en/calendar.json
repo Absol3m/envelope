@@ -198,5 +198,19 @@
     "cancelSubject": "Cancelled: {{summary}}",
     "cancelBody": "“{{summary}}” has been cancelled."
   },
-  "add": "Add a calendar"
+  "add": "Add a calendar",
+  "search": "Search events",
+  "noResults": "No matching events.",
+  "results": "Search results",
+  "upcoming": "Upcoming",
+  "past": "Past",
+  "quickAdd": {
+    "title": "Quick add",
+    "placeholder": "Lunch with Paul tomorrow 12:30 @ Café des Arts",
+    "hint": "Describe the event: a title, a day or a time, and a place after “@”.",
+    "noDate": "No date recognized: the event editor will open with this title.",
+    "more": "More options",
+    "create": "Create",
+    "edit": "Open editor"
+  }
 }

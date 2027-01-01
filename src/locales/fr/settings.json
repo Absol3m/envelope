@@ -46,12 +46,16 @@
       "list_folders": "Dossiers et compteurs de non lus",
       "search_emails": "Recherche plein texte, extraits courts",
       "get_thread": "Lire une conversation (corps bornés)",
-      "summarize_thread": "Transcription condensée, sans citations"
+      "summarize_thread": "Transcription condensée, sans citations",
+      "list_calendars": "Agendas",
+      "list_events": "Événements d'une période, répétitions comprises",
+      "search_events": "Recherche d'événements (titre, lieu, notes, participants)",
+      "get_event": "Notes et participants d'un événement"
     },
     "pathPlaceholder": "/chemin/vers/envelope-mcp",
     "lockWarning": "Le serveur MCP lit la base directement, sans passer par Envelope : il ne respecte pas le verrouillage et refuse de démarrer tant qu'il est actif (option <code>--allow-locked</code> pour passer outre, en connaissance de cause).",
     "headline": "Laissez un agent IA lire votre boîte",
-    "subline": "Claude, Cursor ou tout client MCP peut chercher et résumer vos e-mails — en lecture seule, en local.",
+    "subline": "Claude, Cursor ou tout client MCP peut chercher et résumer vos e-mails et lire votre agenda — en lecture seule, en local.",
     "ready": "Serveur prêt",
     "missing": "Binaire introuvable",
     "buildFirst": "Compilez d'abord le serveur : cargo build --release -p envelope-mcp (dans src-tauri/).",

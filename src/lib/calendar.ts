@@ -69,6 +69,15 @@ export function inviteTexts(d: Pick<EventDraft, "summary" | "start" | "end" | "a
 
 const sameRepeat = (a: EventDraft, b: EventDraft) => JSON.stringify(a.repeat) === JSON.stringify(b.repeat);
 
+/** Ce qu'un nouvel événement reçoit de l'endroit où il est créé (grille, saisie rapide). */
+export interface NewEvent {
+  start: string;
+  end: string;
+  allDay: boolean;
+  summary: string;
+  location: string | null;
+}
+
 interface CalendarState {
   calendars: Calendar[];
   view: CalendarView;
@@ -78,6 +87,10 @@ interface CalendarState {
   tz: string;
   occurrences: EventOccurrence[];
   loading: boolean;
+  /** Recherche : tant qu'elle n'est pas vide, ses résultats remplacent la vue. */
+  query: string;
+  results: EventOccurrence[];
+  setQuery(query: string): void;
   selected: EventOccurrence | null;
   detail: EventDetail | null;
   refresh(): Promise<void>;
@@ -96,8 +109,13 @@ interface CalendarState {
   exportIcs(c: Calendar): Promise<void>;
   editing: Editing | null;
   scopeQuestion: ScopeQuestion | null;
-  /** Nouvel événement (par défaut : la prochaine heure pleine du jour montré). */
-  newEvent(at?: { start: string; end: string; allDay: boolean }): void;
+  /** Nouvel événement (heures par défaut : la prochaine heure pleine du jour montré). */
+  newEvent(at?: Partial<NewEvent>): void;
+  /** Saisie rapide ouverte. */
+  quickAdding: boolean;
+  setQuickAdding(open: boolean): void;
+  /** Crée tout de suite l'événement d'une saisie rapide, puis le montre. */
+  quickAdd(q: NewEvent): Promise<void>;
   /** Ouvre l'éditeur sur l'événement choisi. */
   editSelected(): Promise<void>;
   setDraft(patch: Partial<EventDraft>): void;
@@ -115,6 +133,8 @@ interface CalendarState {
 }
 
 const savedView = pref.get<CalendarView>("calendar.view", "week");
+/** Pause de la frappe avant de chercher (ms). */
+const SEARCH_DELAY = 150;
 
 export const useCalendar = create<CalendarState>((set, get) => {
   /** La dernière demande l'emporte (navigation rapide). */
@@ -132,6 +152,22 @@ export const useCalendar = create<CalendarState>((set, get) => {
       fail("calendar:loadFailed")(e);
     }
   };
+  const searchStart = lastRequest();
+  const reloadResults = async () => {
+    const { query, tz } = get();
+    const current = searchStart();
+    if (!query.trim()) {
+      if (get().results.length) set({ results: [] });
+      return;
+    }
+    try {
+      const results = await backend().searchEvents(query, nowIn(tz).day, tz);
+      if (current()) set({ results });
+    } catch (e) {
+      fail("calendar:loadFailed")(e);
+    }
+  };
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
   const reloadCalendars = async () => set({ calendars: await backend().calendars() });
   /** Écriture : erreur affichée, puis agendas et période relus. */
   const mutate = writer(() => get().refresh());
@@ -145,12 +181,34 @@ export const useCalendar = create<CalendarState>((set, get) => {
     if (occ) void get().select(occ);
     else deselect();
   };
+  /** Brouillon d'un nouvel événement : le premier agenda visible où l'on peut écrire ; heures par défaut, la prochaine
+   *  heure pleine du jour montré (9 h un autre jour). */
+  const draftAt = (at: Partial<NewEvent> = {}): EventDraft => {
+    const { anchor, tz, calendars } = get();
+    const now = nowIn(tz);
+    const day = at.start ? dayOf(at.start) : anchor;
+    const hour = day === now.day ? Math.min(23, Math.floor(now.minutes / 60) + 1) : 9;
+    const allDay = at.allDay ?? false;
+    return {
+      calendarId: calendars.find((c) => c.visible && !c.readOnly)?.id ?? calendars.find((c) => !c.readOnly)?.id ?? 1,
+      summary: at.summary ?? "", location: at.location ?? null, description: null, url: null, allDay,
+      start: at.start ?? wallAt(day, hour * 60), end: at.end ?? wallAt(day, hour * 60 + 60),
+      timezone: allDay ? null : tz, repeat: null, alarms: [], busy: !allDay, organizer: null, attendees: [],
+    };
+  };
   const tz = calendarTz();
   return {
-    calendars: [], view: VIEWS.includes(savedView) ? savedView : "week", anchor: nowIn(tz).day, tz, occurrences: [], loading: true, selected: null, detail: null, editing: null, scopeQuestion: null,
+    calendars: [], view: VIEWS.includes(savedView) ? savedView : "week", anchor: nowIn(tz).day, tz, occurrences: [], loading: true, query: "", results: [], quickAdding: false, selected: null, detail: null, editing: null, scopeQuestion: null,
     async refresh() {
-      await Promise.all([reloadCalendars().catch(fail("calendar:loadFailed")), reloadEvents()]);
+      await Promise.all([reloadCalendars().catch(fail("calendar:loadFailed")), reloadEvents(), reloadResults()]);
     },
+    setQuery(query) {
+      set({ query });
+      // Une requête par pause de la frappe, pas par touche.
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => void reloadResults(), query.trim() ? SEARCH_DELAY : 0);
+    },
+    setQuickAdding(quickAdding) { set({ quickAdding }); },
     setView(view) { get().goTo(get().anchor, view); },
     step(direction) {
       const { view, anchor } = get();
@@ -208,17 +266,16 @@ export const useCalendar = create<CalendarState>((set, get) => {
       }
     },
     newEvent(at) {
-      const { anchor, tz, calendars } = get();
-      const now = nowIn(tz);
-      const day = at ? dayOf(at.start) : anchor;
-      const hour = day === now.day ? Math.min(23, Math.floor(now.minutes / 60) + 1) : 9;
-      const calendarId = calendars.find((c) => c.visible && !c.readOnly)?.id ?? calendars.find((c) => !c.readOnly)?.id ?? 1;
-      const draft: EventDraft = {
-        calendarId, summary: "", location: null, description: null, url: null, allDay: at?.allDay ?? false,
-        start: at?.start ?? wallAt(day, hour * 60), end: at?.end ?? wallAt(day, hour * 60 + 60),
-        timezone: at?.allDay ? null : tz, repeat: null, alarms: [], busy: !(at?.allDay ?? false), organizer: null, attendees: [],
-      };
+      const draft = draftAt(at);
       set({ selected: null, detail: null, editing: { occ: null, draft, initial: draft } });
+    },
+    async quickAdd(q) {
+      const draft = draftAt(q);
+      const tz = get().tz;
+      const id = await mutate(() => backend().createEvent(draft, tz, inviteTexts(draft, tz)), "calendar:saveFailed");
+      if (id === undefined) return;
+      set({ query: "", results: [] });
+      await get().reveal(id, dayOf(q.start));
     },
     async editSelected() {
       const { selected, detail } = get();

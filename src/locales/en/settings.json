@@ -46,12 +46,16 @@
       "list_folders": "Folders and unread counts",
       "search_emails": "Full-text search, short excerpts",
       "get_thread": "Read a conversation (bounded bodies)",
-      "summarize_thread": "Condensed transcript, without quotes"
+      "summarize_thread": "Condensed transcript, without quotes",
+      "list_calendars": "Calendars",
+      "list_events": "Events of a period, repeats expanded",
+      "search_events": "Search events (title, place, notes, people)",
+      "get_event": "Event notes and attendees"
     },
     "pathPlaceholder": "/path/to/envelope-mcp",
     "lockWarning": "The MCP server reads the database directly, without going through Envelope: it doesn't honor the lock and refuses to start while the lock is on (use <code>--allow-locked</code> to override, knowingly).",
     "headline": "Let an AI agent read your mailbox",
-    "subline": "Claude, Cursor or any MCP client can search and summarize your emails — read-only, locally.",
+    "subline": "Claude, Cursor or any MCP client can search and summarize your emails and read your calendar — read-only, locally.",
     "ready": "Server ready",
     "missing": "Binary not found",
     "buildFirst": "Build the server first: cargo build --release -p envelope-mcp (in src-tauri/).",

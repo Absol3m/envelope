@@ -1,16 +1,16 @@
 {
-  "_comment": "Contrat des occurrences de l'agenda : rejoué par le moteur (src/calendar/contract.rs) et par la démo (src/lib/__tests__/calendarContract.test.ts). Heures murales du fuseau `tz` (celui des événements : la démo ne convertit pas). Chaque occurrence attendue : [événement, début, fin], triées par début puis nom.",
+  "_comment": "Contrat des occurrences de l'agenda : rejoué par le moteur (src/calendar/contract.rs) et par la démo (src/lib/__tests__/calendarContract.test.ts). Heures murales du fuseau `tz` (celui des événements : la démo ne convertit pas). Chaque occurrence attendue : [événement, début, fin], triées par début puis nom. Titre : `summary`, sinon la clé. Recherches (`searches`) : titre, lieu, notes, participants ; chaque mot est un préfixe, accents et casse ignorés, tous les mots exigés ; agendas visibles ; par événement, la prochaine occurrence depuis `today` (sinon la plus récente) ; à venir d'abord, puis passées de la plus récente à la plus ancienne. Attendu : [événement, début].",
   "tz": "Europe/Paris",
   "calendars": [
     { "key": "work", "visible": true },
     { "key": "hidden", "visible": false }
   ],
   "events": [
-    { "key": "standup", "calendar": "work", "start": "2027-03-01T09:30", "end": "2027-03-01T09:45",
+    { "key": "standup", "calendar": "work", "description": "Point d'équipe quotidien", "start": "2027-03-01T09:30", "end": "2027-03-01T09:45",
       "repeat": { "freq": "weekly", "interval": 1, "count": null, "until": "2027-03-19", "byDay": [{ "nth": null, "day": "MO" }, { "nth": null, "day": "TU" }, { "nth": null, "day": "WE" }, { "nth": null, "day": "TH" }, { "nth": null, "day": "FR" }], "byMonthDay": [] } },
-    { "key": "planning", "calendar": "work", "start": "2027-03-01T10:00", "end": "2027-03-01T11:30",
+    { "key": "planning", "calendar": "work", "summary": "Planning sprint", "location": "Salle Kléber", "description": "Équipe produit", "start": "2027-03-01T10:00", "end": "2027-03-01T11:30",
       "repeat": { "freq": "weekly", "interval": 2, "count": 3, "until": null, "byDay": [], "byMonthDay": [] } },
-    { "key": "daily", "calendar": "work", "start": "2027-03-01T08:00", "end": "2027-03-01T08:30",
+    { "key": "daily", "calendar": "work", "summary": "Daily infra", "description": "équipe infra", "start": "2027-03-01T08:00", "end": "2027-03-01T08:30",
       "repeat": { "freq": "daily", "interval": 3, "count": null, "until": "2027-03-10", "byDay": [], "byMonthDay": [] } },
     { "key": "nth", "calendar": "work", "start": "2027-03-09T14:00", "end": "2027-03-09T15:00",
       "repeat": { "freq": "monthly", "interval": 1, "count": null, "until": null, "byDay": [{ "nth": 2, "day": "TU" }], "byMonthDay": [] } },
@@ -59,6 +59,24 @@
       ["nth", "2028-03-14T14:00", "2028-03-14T15:00"],
       ["day31", "2028-03-31T09:00", "2028-03-31T10:00"],
       ["last", "2028-03-31T16:00", "2028-03-31T17:00"]
+    ] }
+  ],
+  "searches": [
+    { "name": "accents et casse ignorés, à venir puis passés", "query": "EQUIPE", "today": "2027-03-15", "expect": [
+      ["standup", "2027-03-15T09:30"],
+      ["planning", "2027-03-15T10:00"],
+      ["daily", "2027-03-10T08:00"]
+    ] },
+    { "name": "préfixes, lieu", "query": "salle kleb", "today": "2027-03-15", "expect": [
+      ["planning", "2027-03-15T10:00"]
+    ] },
+    { "name": "tous les mots dans le même événement", "query": "infra quotidien", "today": "2027-03-15", "expect": [] },
+    { "name": "titre par défaut, agenda masqué exclu", "query": "secret", "today": "2027-03-01", "expect": [] },
+    { "name": "occurrence déplacée : la prochaine est l'exception", "query": "standup", "today": "2027-03-03", "expect": [
+      ["standup", "2027-03-03T11:00"]
+    ] },
+    { "name": "nombre atteint : la dernière occurrence", "query": "sprint", "today": "2027-04-01", "expect": [
+      ["planning", "2027-03-29T10:00"]
     ] }
   ]
 }

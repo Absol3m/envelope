@@ -362,6 +362,7 @@ pub fn run() {
             calendar::commands::respond_to_event,
             calendar::commands::delete_calendar,
             calendar::commands::calendar_occurrences,
+            calendar::commands::search_events,
             calendar::commands::event_detail,
             calendar::commands::import_ics,
             calendar::commands::export_ics,

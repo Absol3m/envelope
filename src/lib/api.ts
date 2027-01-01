@@ -331,6 +331,10 @@ export interface Backend {
   /** Occurrences des agendas visibles du jour `from` au jour `to` (exclu, `AAAA-MM-JJ`), en heure murale du fuseau
    *  `tz` (nom IANA) : répétitions, exceptions et fuseaux sont calculés par le moteur. */
   calendarOccurrences(from: string, to: string, tz: string): Promise<EventOccurrence[]>;
+  /** Événements des agendas visibles dont le titre, le lieu, les notes ou les participants contiennent tous les mots
+   *  (préfixes, accents ignorés), chacun par sa prochaine occurrence depuis le jour `today`, sinon la plus récente : à
+   *  venir d'abord, puis passés. */
+  searchEvents(query: string, today: string, tz: string): Promise<EventOccurrence[]>;
   eventDetail(id: number, comp: number): Promise<EventDetail>;
   /** Heures du brouillon dans le fuseau d'affichage `tz` ; rend l'identifiant de l'événement. */
   createEvent(draft: EventDraft, tz: string, texts: InviteTexts): Promise<number>;
@@ -518,6 +522,7 @@ export const tauriBackend: Backend = {
   updateCalendar: (id, changes) => invoke("update_calendar", { id, changes }),
   deleteCalendar: (id) => invoke("delete_calendar", { id }),
   calendarOccurrences: (from, to, tz) => invoke("calendar_occurrences", { from, to, tz }),
+  searchEvents: (query, today, tz) => invoke("search_events", { query, today, tz }),
   eventDetail: (id, comp) => invoke("event_detail", { id, comp }),
   createEvent: (draft, tz, texts) => invoke("create_event", { draft, tz, texts }),
   updateEvent: (id, rid, scope, draft, tz, texts) => invoke("update_event", { id, rid, scope, draft, tz, texts }),

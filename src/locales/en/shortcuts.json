@@ -25,5 +25,7 @@
   "spaces": "Mail, calendar, contacts",
   "calendarNew": "New event",
   "calendarEdit": "Edit the event",
-  "calendarDelete": "Delete the event"
+  "calendarDelete": "Delete the event",
+  "calendarQuickAdd": "Quick add",
+  "calendarSearch": "Search events"
 }

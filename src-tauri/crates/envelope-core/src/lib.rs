@@ -3,6 +3,7 @@
 
 pub mod addr;
 pub mod attachment;
+pub mod calendar;
 pub mod category;
 pub mod contacts;
 pub mod db;

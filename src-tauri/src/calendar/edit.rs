@@ -12,12 +12,11 @@ use calcard::common::timezone::Tz;
 use calcard::common::PartialDateTime;
 use calcard::icalendar::{
     ICalendar, ICalendarAction, ICalendarComponent, ICalendarComponentType, ICalendarDay,
-    ICalendarDuration, ICalendarEntry, ICalendarFrequency, ICalendarParameter,
-    ICalendarParameterName, ICalendarParameterValue, ICalendarProperty, ICalendarRecurrenceRule,
-    ICalendarRelated, ICalendarTransparency, ICalendarValue, ICalendarValueType, ICalendarWeekday,
-    Uri,
+    ICalendarDuration, ICalendarEntry, ICalendarFrequency, ICalendarParameterName,
+    ICalendarParameterValue, ICalendarProperty, ICalendarRecurrenceRule, ICalendarRelated,
+    ICalendarTransparency, ICalendarValue, ICalendarWeekday, Uri,
 };
-use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -45,79 +44,7 @@ pub struct Alarm {
     pub minutes: i32,
 }
 
-/// Forme des dates d'un événement (celle de son `DTSTART`) : les `RECURRENCE-ID`, `EXDATE` et `UNTIL` la suivent.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Form {
-    Date,
-    Floating,
-    Utc,
-    Zoned(String),
-}
-
-impl Form {
-    pub fn of(entry: Option<&ICalendarEntry>) -> Form {
-        let Some(e) = entry else {
-            return Form::Floating;
-        };
-        let value = e
-            .values
-            .first()
-            .and_then(ICalendarValue::as_partial_date_time);
-        match (value, e.tz_id()) {
-            (Some(d), _) if !d.has_time() => Form::Date,
-            (_, Some(tz)) => Form::Zoned(tz.to_string()),
-            (Some(d), None) if d.tz_hour.is_some() => Form::Utc,
-            _ => Form::Floating,
-        }
-    }
-
-    pub fn tz(&self, cal: &ICalendar) -> Tz {
-        match self {
-            Form::Zoned(name) => cal.build_tz_resolver().resolve_or_default(Some(name)),
-            Form::Utc => Tz::UTC,
-            _ => Tz::Floating,
-        }
-    }
-
-    /// Valeur iCalendar d'une heure murale de cette forme (UTC : l'instant en UTC).
-    pub(crate) fn value(&self, at: NaiveDateTime) -> PartialDateTime {
-        let mut d = PartialDateTime {
-            year: u16::try_from(at.year()).ok(),
-            month: u8::try_from(at.month()).ok(),
-            day: u8::try_from(at.day()).ok(),
-            ..Default::default()
-        };
-        if *self != Form::Date {
-            (d.hour, d.minute, d.second) = (
-                u8::try_from(at.hour()).ok(),
-                u8::try_from(at.minute()).ok(),
-                u8::try_from(at.second()).ok(),
-            );
-        }
-        if *self == Form::Utc {
-            (d.tz_hour, d.tz_minute) = (Some(0), Some(0));
-        }
-        d
-    }
-
-    fn entry(&self, prop: ICalendarProperty, at: NaiveDateTime) -> ICalendarEntry {
-        let e = ICalendarEntry::new(prop).with_value(self.value(at));
-        match self {
-            Form::Date => e.with_param(ICalendarParameter::value(ICalendarValueType::Date)),
-            Form::Zoned(tz) => e.with_param(ICalendarParameter::tzid(tz.clone())),
-            _ => e,
-        }
-    }
-
-    /// Texte d'une origine d'occurrence (`rid`).
-    pub fn text(&self, at: NaiveDateTime) -> String {
-        match self {
-            Form::Date => at.format("%Y%m%d").to_string(),
-            Form::Utc => at.format("%Y%m%dT%H%M%SZ").to_string(),
-            _ => at.format("%Y%m%dT%H%M%S").to_string(),
-        }
-    }
-}
+pub use envelope_core::calendar::ics::Form;
 
 fn parse_text(text: &str) -> Option<(NaiveDateTime, bool)> {
     let (body, utc) = match text.strip_suffix('Z') {

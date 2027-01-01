@@ -19,6 +19,7 @@ Envelope's interface is available in **French** and **English**, both maintained
 3. Translate the **values** in every file. Never change the keys.
 4. Register the language in `LANGUAGES` in `src/lib/i18n.ts` (code and name written in that language, e.g. `{ code: "de", label: "Deutsch" }`).
    Also add the code to `CFBundleLocalizations` in `src-tauri/Info.plist` (`pnpm test` checks it).
+   If [chrono-node](https://github.com/wanasit/chrono) has a grammar for the language (de, es, fi, it, ja, ko, nl, pt, ru, sv, uk, vi, zh…), add it to `PARSERS` in `src/lib/quickAdd.ts`: the calendar's quick add then understands dates written in it (otherwise it reads English only).
 5. Try it: `pnpm install && pnpm dev`, then open `http://localhost:1420/?lang=<code>` (the demo mailbox needs no account).
 6. Run `pnpm i18n:status -- --accept <code>` (it marks your translation as up to date with the current English) and commit the updated `docs/translations/STATUS.md` and `docs/translations/reviewed/<code>.json`.
 7. Open a pull request. Mention the system(s) you tested on.

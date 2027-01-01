@@ -24,7 +24,7 @@ fn date(text: &str) -> Result<NaiveDate> {
 
 #[tauri::command]
 pub async fn calendars(state: State<'_, AppState>) -> Result<Vec<Calendar>> {
-    super::calendars(&state.db).await
+    Ok(super::calendars(&state.db).await?)
 }
 
 #[tauri::command]
@@ -59,8 +59,38 @@ pub async fn calendar_occurrences(
     tz: String,
 ) -> Result<Vec<EventOccurrence>> {
     let mine = account::addresses(&state.db).await?;
-    super::occurrences(&state.db, date(&from)?, date(&to)?, &tz, &mine).await
+    Ok(super::occurrences(
+        &state.db,
+        date(&from)?,
+        date(&to)?,
+        super::display_tz(&tz),
+        &mine,
+    )
+    .await?)
 }
+
+/// Événements trouvés (titre, lieu, notes, participants), chacun par sa prochaine occurrence depuis le jour `today`,
+/// sinon la plus récente.
+#[tauri::command]
+pub async fn search_events(
+    state: State<'_, AppState>,
+    query: String,
+    today: String,
+    tz: String,
+) -> Result<Vec<EventOccurrence>> {
+    let mine = account::addresses(&state.db).await?;
+    Ok(super::search(
+        &state.db,
+        &query,
+        date(&today)?,
+        super::display_tz(&tz),
+        &mine,
+        SEARCH_LIMIT,
+    )
+    .await?)
+}
+
+const SEARCH_LIMIT: usize = 50;
 
 #[tauri::command]
 pub async fn event_detail(state: State<'_, AppState>, id: i64, comp: u32) -> Result<EventDetail> {

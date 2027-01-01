@@ -12,7 +12,7 @@ import { useMail } from "@/lib/store";
 import { useSyncAccounts } from "@/lib/syncAccounts";
 import { useModuleKeys } from "@/hooks/useModuleKeys";
 import { cn, openExternal } from "@/lib/utils";
-import { Avatar, btnGhost, DetailRow, btnPrimary, IconButton, inputCls, menuContentCls, menuItemCls, Spinner } from "../ui/primitives";
+import { Avatar, btnGhost, DetailRow, btnPrimary, IconButton, menuContentCls, menuItemCls, SearchInput, Spinner } from "../ui/primitives";
 
 const ContactEditor = lazy(() => import("./ContactEditor").then((m) => ({ default: m.ContactEditor })));
 const DuplicatesDialog = lazy(() => import("./DuplicatesDialog").then((m) => ({ default: m.DuplicatesDialog })));
@@ -73,10 +73,7 @@ function ContactList() {
   return (
     <section className="flex min-h-0 flex-col border-r border-border bg-bg" aria-label={tr("contacts:listLabel")}>
       <div {...dragRegion} className="flex h-[46px] shrink-0 items-center gap-2 border-b border-border px-3">
-        <div className="relative flex-1">
-          <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
-          <input id="contact-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr("contacts:search")} aria-label={tr("contacts:search")} className={cn(inputCls, "h-8 pl-8")} />
-        </div>
+        <SearchInput id="contact-search" value={query} onChange={setQuery} label={tr("contacts:search")} className="flex-1" />
         <IconButton label={tr("contacts:new")} kbd="C" onClick={() => useContacts.getState().startNew()}><UserPlus size={16} /></IconButton>
       </div>
       <div className="flex items-baseline justify-between px-4 pb-1 pt-3">

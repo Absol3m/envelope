@@ -235,7 +235,7 @@ function AccountsPanel() {
 
 // ───────────── Agent IA (MCP) ─────────────
 
-const TOOLS = ["list_accounts", "list_folders", "search_emails", "get_thread", "summarize_thread"];
+const TOOLS = ["list_accounts", "list_folders", "search_emails", "get_thread", "summarize_thread", "list_calendars", "list_events", "search_events", "get_event"];
 
 function AgentPanel() {
   const backend = useMail((s) => s.backend);

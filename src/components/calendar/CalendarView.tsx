@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronLeft, ChevronRight, List, Plus, Repeat, Rows3, Square } from "lucide-react";
+import { CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, List, Plus, Repeat, Rows3, Square } from "lucide-react";
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
@@ -14,11 +14,12 @@ import { useModuleKeys } from "@/hooks/useModuleKeys";
 import { useSyncAccounts } from "@/lib/syncAccounts";
 import { cn } from "@/lib/utils";
 import { Segmented } from "../ui/controls";
-import { btnGhost, IconButton, Spinner } from "../ui/primitives";
+import { btnGhost, IconButton, SearchInput, Spinner } from "../ui/primitives";
 
 const EventPanel = lazy(() => import("./EventPanel").then((m) => ({ default: m.EventPanel })));
 const EventEditor = lazy(() => import("./EventEditor").then((m) => ({ default: m.EventEditor })));
 const ScopeDialog = lazy(() => import("./ScopeDialog").then((m) => ({ default: m.ScopeDialog })));
+const QuickAddDialog = lazy(() => import("./QuickAdd").then((m) => ({ default: m.QuickAddDialog })));
 
 /** Hauteur d'une heure dans la grille (px). */
 const HOUR = 48;
@@ -37,7 +38,7 @@ function Dot({ calendarId, className }: { calendarId: number; className: string 
 
 /** Espace « Agenda » : vue (jour, semaine, mois, liste) et, à droite, l'événement choisi. */
 export function CalendarView() {
-  const { view, selected, editing, asking } = useCalendar(useShallow((s) => ({ view: s.view, selected: s.selected, editing: !!s.editing, asking: !!s.scopeQuestion })));
+  const { view, selected, editing, asking, searching, quickAdding } = useCalendar(useShallow((s) => ({ view: s.view, selected: s.selected, editing: !!s.editing, asking: !!s.scopeQuestion, searching: s.query.trim() !== "", quickAdding: s.quickAdding })));
   useEffect(() => { void useCalendar.getState().refresh(); void useSyncAccounts.getState().refresh(); }, []);
   useCalendarShortcuts();
   return (
@@ -45,25 +46,28 @@ export function CalendarView() {
       <section className="flex min-w-0 flex-1 flex-col" aria-label={tr("calendar:title")}>
         <Toolbar />
         <div className="relative min-h-0 flex-1">
-          {view === "month" ? <MonthGrid /> : view === "list" ? <AgendaList /> : <TimeGrid />}
+          {searching ? <SearchResults /> : view === "month" ? <MonthGrid /> : view === "list" ? <AgendaList /> : <TimeGrid />}
         </div>
       </section>
       {editing ? <Suspense fallback={null}><EventEditor /></Suspense> : selected && <Suspense fallback={null}><EventPanel /></Suspense>}
       {asking && <Suspense fallback={null}><ScopeDialog /></Suspense>}
+      {quickAdding && <Suspense fallback={null}><QuickAddDialog /></Suspense>}
     </div>
   );
 }
 
 /** T : aujourd'hui ; J/K ou flèches : période suivante ou précédente ; D, W, M, L : vues ; C : nouvel événement ;
- *  E ou Entrée : modifier ; ⌫ : supprimer ; Échap : fermer l'événement. */
+ *  Q : saisie rapide ; / : rechercher ; E ou Entrée : modifier ; ⌫ : supprimer ; Échap : fermer l'événement. */
 function useCalendarShortcuts() {
   useModuleKeys("calendar", (e) => {
     const s = useCalendar.getState();
-    if (s.scopeQuestion || s.editing || useSyncAccounts.getState().adding) return; // l'éditeur et les dialogues ont leurs propres touches
+    if (s.scopeQuestion || s.editing || s.quickAdding || useSyncAccounts.getState().adding) return; // l'éditeur et les dialogues ont leurs propres touches
     if (isEditable(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
     const views: Record<string, View> = { d: "day", w: "week", m: "month", l: "list" };
     if (e.key === "Escape" && s.selected) { void s.select(null); return; }
     if (e.key === "c") s.newEvent();
+    else if (e.key === "q") s.setQuickAdding(true);
+    else if (e.key === "/") document.getElementById("calendar-search")?.focus();
     else if ((e.key === "e" || e.key === "Enter") && s.detail && !s.detail.readOnly) void s.editSelected();
     else if ((e.key === "Backspace" || e.key === "Delete") && s.detail && !s.detail.readOnly) void s.removeSelected();
     else if (e.key === "t") s.today();
@@ -88,11 +92,13 @@ function Toolbar() {
   return (
     <div {...dragRegion} className="flex h-[46px] shrink-0 items-center gap-2 border-b border-border px-3">
       <IconButton label={tr("calendar:newEvent")} kbd="C" onClick={() => newEvent()}><Plus size={16} /></IconButton>
+      <IconButton label={tr("calendar:quickAdd.title")} kbd="Q" onClick={() => useCalendar.getState().setQuickAdding(true)}><CalendarPlus size={16} /></IconButton>
       <button onClick={today} className={cn(btnGhost, "h-7 px-2.5 text-[12.5px]")} title={tr("calendar:todayKey")}>{tr("calendar:today")}</button>
       <IconButton label={tr("calendar:previous")} kbd="K" onClick={() => step(-1)}><ChevronLeft size={16} /></IconButton>
       <IconButton label={tr("calendar:next")} kbd="J" onClick={() => step(1)}><ChevronRight size={16} /></IconButton>
       <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight first-letter:uppercase">{title(view, anchor)}</h2>
       {loading && <Spinner />}
+      <SearchField />
       <Segmented<View> value={view} onChange={setView} options={[
         { value: "day", label: tr("calendar:view.day"), icon: Square },
         { value: "week", label: tr("calendar:view.week"), icon: Rows3 },
@@ -101,6 +107,12 @@ function Toolbar() {
       ]} />
     </div>
   );
+}
+
+/** Recherche (/). */
+function SearchField() {
+  const { query, setQuery } = useCalendar(useShallow((s) => ({ query: s.query, setQuery: s.setQuery })));
+  return <SearchInput id="calendar-search" value={query} onChange={setQuery} label={tr("calendar:search")} className="w-48" />;
 }
 
 /** Heure courante dans le fuseau d'affichage, relue chaque minute. */
@@ -243,7 +255,7 @@ function useShown(): EventOccurrence[] {
 /** Événement pas encore enregistré (identifiant négatif : ni choisi, ni glissé). */
 const ghost = (): EventOccurrence => ({
   eventId: -1, calendarId: useCalendar.getState().calendars.find((c) => c.visible && !c.readOnly)?.id ?? 1, comp: 0, summary: tr("calendar:newEvent"),
-  location: null, start: "", end: "", allDay: false, recurring: false, cancelled: false, rid: null, invited: false,
+  location: null, start: "", end: "", allDay: false, recurring: false, cancelled: false, rid: null, invited: false, busy: true,
 });
 
 function EventButton({ occ, className, style, children }: { occ: EventOccurrence; className?: string; style?: CSSProperties; children: React.ReactNode }) {
@@ -429,17 +441,49 @@ function AgendaList() {
             <span className="text-[13px] font-semibold capitalize">{dtf({ weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(asDate(day))}</span>
             {day === now.day && <span className="text-[11.5px] font-medium text-accent">{tr("calendar:today")}</span>}
           </button>
-          {list.map((o) => (
-              <EventButton key={`${o.eventId}-${o.start}`} occ={o} className="mx-3 mb-1 flex w-[calc(100%-1.5rem)] items-center gap-3 !border-l-0 !bg-transparent px-2 py-1.5 text-[13px] hover:!bg-hover">
-                <Dot calendarId={o.calendarId} className="h-2.5 w-2.5" />
-                <span className="tnum w-28 shrink-0 text-[12px] text-muted">{o.allDay ? tr("calendar:allDay") : `${timeText(o.start)} – ${timeText(o.end)}`}</span>
-                <span className="min-w-0 flex-1 truncate font-medium">{summaryOf(o)}</span>
-                {o.location && <span className="max-w-[40%] truncate text-[12px] text-muted">{o.location}</span>}
-                {o.recurring && <Repeat size={12} className="shrink-0 text-faint" aria-label={tr("calendar:recurring")} />}
-              </EventButton>
-          ))}
+          {list.map((o) => <OccurrenceRow key={`${o.eventId}-${o.start}`} occ={o} />)}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** Ligne d'une occurrence dans une liste (vue « Liste », résultats de recherche). */
+function OccurrenceRow({ occ: o }: { occ: EventOccurrence }) {
+  return (
+    <EventButton occ={o} className="mx-3 mb-1 flex w-[calc(100%-1.5rem)] items-center gap-3 !border-l-0 !bg-transparent px-2 py-1.5 text-[13px] hover:!bg-hover">
+      <Dot calendarId={o.calendarId} className="h-2.5 w-2.5" />
+      <span className="tnum w-28 shrink-0 text-[12px] text-muted">{o.allDay ? tr("calendar:allDay") : `${timeText(o.start)} – ${timeText(o.end)}`}</span>
+      <span className="min-w-0 flex-1 truncate font-medium">{summaryOf(o)}</span>
+      {o.location && <span className="max-w-[40%] truncate text-[12px] text-muted">{o.location}</span>}
+      {o.recurring && <Repeat size={12} className="shrink-0 text-faint" aria-label={tr("calendar:recurring")} />}
+    </EventButton>
+  );
+}
+
+/** Résultats de la recherche : à venir, puis passés ; chaque date mène à son jour. */
+function SearchResults() {
+  const { results, tz, goTo, setQuery } = useCalendar(useShallow((s) => ({ results: s.results, tz: s.tz, goTo: s.goTo, setQuery: s.setQuery })));
+  const today = useNow(tz).day;
+  if (results.length === 0) return <p className="px-6 pt-16 text-center text-[13px] text-muted">{tr("calendar:noResults")}</p>;
+  const date = dtf({ weekday: "short", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  return (
+    <div className="h-full overflow-y-auto pb-6" aria-label={tr("calendar:results")}>
+      {results.map((o, i) => {
+        const day = dayOf(o.start);
+        // Comme le moteur : à venir tant qu'elle n'est pas finie avant aujourd'hui.
+        const past = (x: EventOccurrence) => x.end <= today;
+        const heading = i === 0 || past(o) !== past(results[i - 1]);
+        return (
+          <Fragment key={`${o.eventId}-${o.start}`}>
+            {heading && <h3 className="px-5 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wide text-faint">{tr(past(o) ? "calendar:past" : "calendar:upcoming")}</h3>}
+            <button onClick={() => { setQuery(""); goTo(day, "day"); }} className="press block px-5 pt-1.5 text-left text-[12px] font-medium capitalize text-muted hover:text-fg">
+              {date.format(asDate(day))}
+            </button>
+            <OccurrenceRow occ={o} />
+          </Fragment>
+        );
+      })}
     </div>
   );
 }

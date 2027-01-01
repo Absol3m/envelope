@@ -90,7 +90,7 @@ export function parseSearch(input: string): SearchSpec {
 }
 
 /** Mots (lettres et chiffres) d'un texte, sans accents ni casse (tokenisation `unicode61` de FTS5, approchée). */
-const wordsOf = (s: string) => fold(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+export const wordsOf = (s: string) => fold(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
 /** Mots libres → termes FTS5 : chaque terme est une phrase de mots dont le dernier est un préfixe (`"mot"*`), tous requis ;
  *  `null` : rien d'interrogeable. */
@@ -100,7 +100,7 @@ export function ftsTerms(text: string): string[][] | null {
 }
 
 /** La phrase `term` (le dernier mot en préfixe) figure-t-elle, mots contigus, dans `tokens` ? */
-const phraseIn = (col: string[], term: string[]) =>
+export const phraseIn = (col: string[], term: string[]) =>
   col.some((_, i) => term.every((w, j) => (j === term.length - 1 ? col[i + j]?.startsWith(w) : col[i + j] === w)));
 
 export interface SearchableMessage {
