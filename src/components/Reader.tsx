@@ -185,13 +185,14 @@ function attachmentIcon(mime: string) {
   return File;
 }
 
-function Attachments({ items }: { items: DetailAttachment[] }) {
+function Attachments({ items, html }: { items: DetailAttachment[]; html?: string | null }) {
   const { backend, toast } = useMail(useShallow((s) => ({ backend: s.backend, toast: s.toast })));
   const [preview, setPreview] = useState<DetailAttachment | null>(null);
   const [unshown, setUnshown] = useState<ReadonlySet<number>>(new Set()); // images trop grosses ou illisibles : gardées en pièce jointe
   if (items.length === 0) return null;
-  // Les images s'affichent dans le fil, sous le message (celles déjà dans le corps, `cid:`, n'y sont pas répétées).
-  const isShown = (a: DetailAttachment) => a.previewable && a.mimeType.startsWith("image/") && !a.isInline && !unshown.has(a.id);
+  // Les images s'affichent dans le fil, sous le message, sauf celles que le corps affiche déjà (`cid:` cité).
+  const inBody = (a: DetailAttachment) => !!a.contentId && !!html?.toLowerCase().includes(`cid:${a.contentId.toLowerCase()}`);
+  const isShown = (a: DetailAttachment) => a.previewable && a.mimeType.startsWith("image/") && !inBody(a) && !unshown.has(a.id);
   // WebKitGTK (Linux) n'a pas de lecteur PDF : le PDF s'ouvre dans l'application du système.
   const inApp = (a: DetailAttachment) => a.previewable && !(isLinux && a.mimeType.toLowerCase() === "application/pdf");
   const shown = items.filter(isShown);
@@ -319,7 +320,7 @@ function MessageCard({ m, atts, me, myName, expanded, onToggle }: { m: DetailMes
       )}
 
       <div className="mt-3 border-t border-border pt-3"><NearViewport><MessageBody m={smime.shown} /></NearViewport></div>
-      <Attachments items={files} />
+      <Attachments items={files} html={smime.shown.bodyHtml} />
     </article>
   );
 }

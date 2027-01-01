@@ -114,25 +114,13 @@ fn due_in(
 }
 
 async fn last_fired(db: &SqlitePool) -> Option<DateTime<Utc>> {
-    let v: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
-        .bind(LAST_KEY)
-        .fetch_optional(db)
-        .await
-        .ok()
-        .flatten();
+    let v = crate::db::setting(db, LAST_KEY).await.ok().flatten();
     v.and_then(|v| DateTime::parse_from_rfc3339(&v).ok())
         .map(|d| d.with_timezone(&Utc))
 }
 
 async fn save_fired(db: &SqlitePool, at: DateTime<Utc>) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-    )
-    .bind(LAST_KEY)
-    .bind(at.to_rfc3339())
-    .execute(db)
-    .await?;
-    Ok(())
+    crate::db::set_setting(db, LAST_KEY, &at.to_rfc3339()).await
 }
 
 /// Boucle des rappels : une vérification toutes les 30 s ; l'heure du dernier rappel montré est gardée (pas de

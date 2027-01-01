@@ -218,10 +218,7 @@ const INDEX_VERSION_KEY: &str = "calendar.index_version";
 
 /// Recalcule l'index des événements si les règles ont changé depuis leur enregistrement ; rend le nombre recalculé.
 pub async fn reindex_if_needed(db: &SqlitePool) -> Result<usize> {
-    let stored: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
-        .bind(INDEX_VERSION_KEY)
-        .fetch_optional(db)
-        .await?;
+    let stored = crate::db::setting(db, INDEX_VERSION_KEY).await?;
     if stored.and_then(|v| v.parse::<i64>().ok()) == Some(INDEX_VERSION) {
         return Ok(0);
     }
@@ -250,11 +247,7 @@ pub async fn reindex_if_needed(db: &SqlitePool) -> Result<usize> {
         .execute(&mut *tx)
         .await?;
     }
-    sqlx::query("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
-        .bind(INDEX_VERSION_KEY)
-        .bind(INDEX_VERSION.to_string())
-        .execute(&mut *tx)
-        .await?;
+    crate::db::set_setting(&mut *tx, INDEX_VERSION_KEY, &INDEX_VERSION.to_string()).await?;
     tx.commit().await?;
     Ok(rows.len())
 }

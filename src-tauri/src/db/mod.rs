@@ -8,6 +8,30 @@ use sqlx::SqlitePool;
 
 use crate::error::{AppError, Result};
 
+/// Réglage interne (table `settings`) ; `None` s'il n'a jamais été écrit.
+pub async fn setting<'e>(db: impl sqlx::SqliteExecutor<'e>, key: &str) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
+            .bind(key)
+            .fetch_optional(db)
+            .await?,
+    )
+}
+
+/// Écrit (ou remplace) un réglage interne.
+pub async fn set_setting<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
+    key: &str,
+    value: &str,
+) -> Result<()> {
+    sqlx::query("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
+        .bind(key)
+        .bind(value)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// Chemin du fichier de base dans le dossier de données de l'application.
 pub fn db_path(data_dir: &Path) -> PathBuf {
     data_dir.join(envelope_core::db::DB_FILE)

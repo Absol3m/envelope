@@ -200,6 +200,17 @@ pub fn run() {
 
             let attachments_dir = data_dir.join("attachments");
             let raw_dir = data_dir.join("raw");
+            {
+                let (pool, attachments_dir, raw_dir) =
+                    (pool.clone(), attachments_dir.clone(), raw_dir.clone());
+                tauri::async_runtime::spawn(async move {
+                    match mail::ingest::reparse_if_needed(&pool, &attachments_dir, &raw_dir).await {
+                        Ok(0) => {}
+                        Ok(n) => tracing::info!("mail: {n} messages reparsed"),
+                        Err(e) => tracing::warn!("mail reparse failed: {e}"),
+                    }
+                });
+            }
             let sync = mail::sync::SyncManager::new(
                 pool.clone(),
                 app.handle().clone(),

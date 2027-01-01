@@ -372,12 +372,7 @@ fn verify_password(password: &str) -> Result<bool> {
 /// Lit le réglage. Une valeur inconnue (base abîmée) **échoue** plutôt que de valoir « désactivé » : un verrouillage
 /// ne doit jamais s'ouvrir à cause d'une donnée corrompue.
 pub async fn load_config(pool: &SqlitePool) -> Result<Config> {
-    let get = |key: &'static str| async move {
-        sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key = ?")
-            .bind(key)
-            .fetch_optional(pool)
-            .await
-    };
+    let get = |key: &'static str| crate::db::setting(pool, key);
     let method = match get("lock.method").await?.as_deref() {
         None | Some("off") => Method::Off,
         Some("system") => Method::System,
@@ -406,11 +401,7 @@ async fn save_config(pool: &SqlitePool, c: Config) -> Result<()> {
         ("lock.method", c.method.as_str().to_string()),
         ("lock.timeout", c.timeout_secs.to_string()),
     ] {
-        sqlx::query("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-            .bind(key)
-            .bind(value)
-            .execute(&mut *tx)
-            .await?;
+        crate::db::set_setting(&mut *tx, key, &value).await?;
     }
     tx.commit().await?;
     Ok(())

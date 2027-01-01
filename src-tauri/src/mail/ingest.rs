@@ -10,7 +10,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use envelope_core::addr::{self, Addr};
 use envelope_core::category::{self, Category, Signals};
 use envelope_core::kinds::AuthFail;
-use mail_parser::{AddressList, MessageParser, TextList};
+use mail_parser::{AddressList, Message, MessageParser, MessagePart, TextList};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 use crate::error::{AppError, Result};
@@ -30,6 +30,8 @@ pub struct ParsedAttachment {
     pub content_id: Option<String>,
     pub is_inline: bool,
     pub size: usize,
+    /// Partie MIME du message brut (voir `extract_attachment`).
+    pub part: u32,
     /// Contenu décodé. **Vide avec `size > 0`** = à extraire du message brut à la première ouverture (grosse pièce
     /// jointe, ou analyse sans copie) : `store_with` exige alors `raw_hash`, sans quoi le contenu serait perdu.
     pub data: Vec<u8>,
@@ -138,6 +140,22 @@ pub fn normalize_subject(s: &str) -> String {
     out
 }
 
+/// Parties rangées en pièces jointes, dans l'ordre du message : celles de RFC 8621 (`attachments()`) et les fichiers
+/// que RFC 8621 laisse au corps (`mime_util::is_body_file`) : sans eux, un message d'Apple Mail avec une image
+/// arriverait vide. Même règle que le corps (`mime_util::bodies`).
+fn attachment_parts<'m>(msg: &'m Message) -> Vec<MessagePart<'m>> {
+    let body_files = msg
+        .text_body()
+        .enumerate()
+        .chain(msg.html_body().enumerate())
+        .filter(|(i, p)| super::mime_util::is_body_file(*i, p))
+        .map(|(_, p)| p);
+    let mut parts: Vec<_> = msg.attachments().chain(body_files).collect();
+    parts.sort_by_key(|p| p.id());
+    parts.dedup_by_key(|p| p.id());
+    parts
+}
+
 /// `fallback_ts` : INTERNALDATE du serveur, utilisée si l'en-tête Date est absent/invalide.
 pub fn parse(raw: &[u8], fallback_ts: Option<i64>) -> Option<ParsedMessage> {
     parse_with(raw, fallback_ts, true)
@@ -166,16 +184,15 @@ pub fn parse_with(
         .all("Authentication-Results")
         .next()
         .and_then(|h| authres::failure(String::from_utf8_lossy(h.raw_value()).trim()));
-    let body_text = msg.body_text(0).map(|c| c.into_owned());
-    let body_html = msg.body_html(0).map(|c| c.into_owned());
+    let (body_text, body_html) = super::mime_util::bodies(&msg);
     let ts = msg
         .date()
         .map(|d| d.to_timestamp())
         .or(fallback_ts)
         .unwrap_or_else(|| Utc::now().timestamp());
 
-    let attachments = msg
-        .attachments()
+    let attachments = attachment_parts(&msg)
+        .into_iter()
         .map(|p| {
             let mime = p
                 .content_type()
@@ -188,6 +205,7 @@ pub fn parse_with(
             let inline_image = content_id.is_some() && mime.starts_with("image/");
             let eager = size <= EAGER_ATTACHMENT_MAX || (inline_image && size <= INLINE_IMAGE_MAX);
             ParsedAttachment {
+                part: p.id(),
                 filename: p.attachment_name().map(str::to_string),
                 mime_type: mime,
                 content_id,
@@ -530,9 +548,7 @@ async fn insert_attachments(
     if attachments.is_empty() {
         return Ok(());
     }
-    let dir = attachments_dir
-        .join(account_id)
-        .join(message_row.to_string());
+    let dir = message_dir(attachments_dir, account_id, message_row);
     if !lazy && attachments.iter().any(|a| !a.data.is_empty()) {
         crate::private::create_dir_all(&dir).await?;
     }
@@ -547,8 +563,8 @@ async fn insert_attachments(
             Some(path.to_string_lossy().into_owned())
         };
         sqlx::query(
-            "INSERT INTO attachments (message_id, filename, mime_type, size, content_id, is_inline, storage_path) \
-             VALUES (?,?,?,?,?,?,?)",
+            "INSERT INTO attachments (message_id, filename, mime_type, size, content_id, is_inline, storage_path, part) \
+             VALUES (?,?,?,?,?,?,?,?)",
         )
         .bind(message_row)
         .bind(&a.filename)
@@ -557,6 +573,7 @@ async fn insert_attachments(
         .bind(&a.content_id)
         .bind(a.is_inline)
         .bind(path)
+        .bind(a.part)
         .execute(&mut *tx)
         .await?;
     }
@@ -581,13 +598,9 @@ pub async fn complete_oversize(
     let Some(account_id) = account_id else {
         return Ok(());
     };
-    let has_att = has_real_attachment(&m.attachments);
     sqlx::query(
-        "UPDATE messages SET snippet = ?, has_attachments = ?, unsub_url = ?, \
-         unsub_mailto = ?, unsub_one_click = ?, raw_hash = ?, oversize = 0 WHERE id = ?",
+        "UPDATE messages SET unsub_url = ?, unsub_mailto = ?, unsub_one_click = ?, raw_hash = ?, oversize = 0 WHERE id = ?",
     )
-    .bind(&m.snippet)
-    .bind(has_att)
     .bind(m.unsubscribe.as_ref().and_then(|u| u.url.as_deref()))
     .bind(m.unsubscribe.as_ref().and_then(|u| u.mailto.as_deref()))
     .bind(m.unsubscribe.as_ref().is_some_and(|u| u.one_click))
@@ -595,27 +608,166 @@ pub async fn complete_oversize(
     .bind(message_row)
     .execute(&mut *tx)
     .await?;
-    save_body(&mut tx, message_row, &m).await?;
-    insert_attachments(
-        &mut tx,
-        attachments_dir,
-        &account_id,
-        message_row,
-        &m.attachments,
-        true,
-    )
-    .await?;
+    write_content(&mut tx, attachments_dir, &account_id, message_row, &m).await?;
     tx.commit().await?;
     Ok(())
 }
 
-/// Contenu de la pièce jointe de rang `rank` d'un message brut (fonction synchrone : le `Message`
-/// de mail-parser ne traverse aucune attente).
-fn extract_attachment(raw: &[u8], rank: usize) -> Result<Vec<u8>> {
+/// Contenu lu du brut d'un message déjà rangé : résumé, corps et pièces jointes (extraites du brut à la première
+/// ouverture). Partagé par le téléchargement d'un message volumineux et la relecture au démarrage.
+async fn write_content(
+    tx: &mut sqlx::SqliteConnection,
+    attachments_dir: &Path,
+    account_id: &str,
+    message_row: i64,
+    m: &ParsedMessage,
+) -> Result<()> {
+    sqlx::query("UPDATE messages SET snippet = ?, has_attachments = ? WHERE id = ?")
+        .bind(&m.snippet)
+        .bind(has_real_attachment(&m.attachments))
+        .bind(message_row)
+        .execute(&mut *tx)
+        .await?;
+    save_body(&mut *tx, message_row, m).await?;
+    insert_attachments(
+        tx,
+        attachments_dir,
+        account_id,
+        message_row,
+        &m.attachments,
+        true,
+    )
+    .await
+}
+
+/// Dossier des copies sur disque des pièces jointes d'un message.
+fn message_dir(attachments_dir: &Path, account_id: &str, message_row: i64) -> std::path::PathBuf {
+    attachments_dir
+        .join(account_id)
+        .join(message_row.to_string())
+}
+
+/// Version des règles de `parse_with` (corps, pièces jointes) : à augmenter quand elles changent (et `needs_reparse`
+/// avec). Une migration SQL ne sait pas relire un message ; ceux rangés avant sont relus au démarrage.
+/// 1 : médias « inline » du corps (images d'Apple Mail) en pièces jointes, corps lu en entier.
+const PARSE_VERSION: i64 = 1;
+const PARSE_VERSION_KEY: &str = "mail.parse_version";
+/// Avancement de la relecture (`version:dernier id`) : reprise au démarrage suivant si l'application est quittée avant.
+const PARSE_CURSOR_KEY: &str = "mail.parse_cursor";
+const REPARSE_BATCH: i64 = 200;
+
+/// Message brut que les règles de la version 1 lisent autrement : corps en plusieurs parties ou avec un média. Les
+/// autres (presque tous) ne sont ni analysés en entier ni comparés à la base.
+fn needs_reparse(raw: &[u8]) -> Option<ParsedMessage> {
+    let msg = MessageParser::default().parse(raw)?;
+    let split = msg.text_body().len() > 1
+        || msg.html_body().len() > 1
+        || msg.text_body().chain(msg.html_body()).any(|p| !p.is_text());
+    if !split {
+        return None;
+    }
+    drop(msg);
+    parse_with(raw, None, false)
+}
+
+/// Relit les messages rangés avec des règles d'analyse plus anciennes et réécrit ceux dont le corps ou les pièces
+/// jointes changent ; rend le nombre de messages réécrits. Par lots, brut lu hors de la base : la synchro continue.
+pub async fn reparse_if_needed(
+    pool: &SqlitePool,
+    attachments_dir: &Path,
+    raw_dir: &Path,
+) -> Result<usize> {
+    let version = PARSE_VERSION.to_string();
+    if crate::db::setting(pool, PARSE_VERSION_KEY)
+        .await?
+        .as_deref()
+        == Some(version.as_str())
+    {
+        return Ok(0);
+    }
+    let mut after: i64 = crate::db::setting(pool, PARSE_CURSOR_KEY)
+        .await?
+        .and_then(|c| c.strip_prefix(&format!("{version}:"))?.parse().ok())
+        .unwrap_or(0);
+    let mut fixed = 0;
+    loop {
+        let rows: Vec<(i64, String, String, Option<i64>)> = sqlx::query_as(
+            "SELECT id, account_id, raw_hash, thread_id FROM messages \
+             WHERE id > ? AND oversize = 0 AND raw_hash IS NOT NULL AND raw_hash <> '' ORDER BY id LIMIT ?",
+        )
+        .bind(after)
+        .bind(REPARSE_BATCH)
+        .fetch_all(pool)
+        .await?;
+        let Some(last) = rows.last() else { break };
+        after = last.0;
+        let mut threads = HashSet::new();
+        for (id, account_id, hash, thread) in rows {
+            // Brut absent ou illisible : le message reste tel quel.
+            let Ok(raw) = super::rawstore::get(raw_dir, &hash).await else {
+                continue;
+            };
+            let Ok(Some(m)) = tokio::task::spawn_blocking(move || needs_reparse(&raw)).await else {
+                continue;
+            };
+            match rewrite_parsed(pool, attachments_dir, id, &account_id, &m).await {
+                Ok(false) => {}
+                Ok(true) => {
+                    fixed += 1;
+                    threads.extend(thread);
+                }
+                // Message supprimé entre-temps, par exemple : les autres sont relus quand même.
+                Err(e) => tracing::warn!("reparse of message {id} failed: {e}"),
+            }
+        }
+        refresh_threads(pool, &threads).await?;
+        crate::db::set_setting(pool, PARSE_CURSOR_KEY, &format!("{version}:{after}")).await?;
+    }
+    crate::db::set_setting(pool, PARSE_VERSION_KEY, &version).await?;
+    Ok(fixed)
+}
+
+/// Réécrit un message relu si son corps ou son nombre de pièces jointes a changé ; rend `true` s'il l'a été. Les
+/// pièces jointes sont alors recréées sans contenu (extrait du brut à la première ouverture) et leurs copies retirées.
+async fn rewrite_parsed(
+    pool: &SqlitePool,
+    attachments_dir: &Path,
+    message_row: i64,
+    account_id: &str,
+    m: &ParsedMessage,
+) -> Result<bool> {
+    let (text, html, count): (Option<String>, Option<String>, i64) = sqlx::query_as(
+        "SELECT b.body_text, b.body_html, (SELECT COUNT(*) FROM attachments a WHERE a.message_id = m.id) \
+         FROM messages m LEFT JOIN message_bodies b ON b.message_id = m.id WHERE m.id = ?",
+    )
+    .bind(message_row)
+    .fetch_one(pool)
+    .await?;
+    if count as usize == m.attachments.len() && text == m.body_text && html == m.body_html {
+        return Ok(false);
+    }
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM attachments WHERE message_id = ?")
+        .bind(message_row)
+        .execute(&mut *tx)
+        .await?;
+    write_content(&mut tx, attachments_dir, account_id, message_row, m).await?;
+    tx.commit().await?;
+    let _ = tokio::fs::remove_dir_all(message_dir(attachments_dir, account_id, message_row)).await;
+    Ok(true)
+}
+
+/// Contenu d'une pièce jointe d'un message brut : sa partie MIME `part`, sinon (ligne antérieure à la colonne) la
+/// `rank`-ième de `attachments()` (fonction synchrone : le `Message` de mail-parser ne traverse aucune attente).
+fn extract_attachment(raw: &[u8], part: Option<u32>, rank: usize) -> Result<Vec<u8>> {
     let msg = MessageParser::default().parse(raw).ok_or_else(|| {
         AppError::Invalid(msg!("ingest.raw_unreadable", "unreadable raw message"))
     })?;
-    let part = msg.attachments().nth(rank).ok_or_else(|| {
+    let found = match part {
+        Some(id) => msg.part(id),
+        None => msg.attachments().nth(rank),
+    };
+    let part = found.ok_or_else(|| {
         AppError::NotFound(msg!(
             "not_found.attachment_missing",
             "attachment missing from the message"
@@ -632,8 +784,8 @@ pub async fn materialize_attachment(
     raw_dir: &Path,
     attachment_id: i64,
 ) -> Result<std::path::PathBuf> {
-    let (message_id, filename, rank): (i64, Option<String>, i64) = sqlx::query_as(
-        "SELECT message_id, filename, (SELECT COUNT(*) FROM attachments o WHERE o.message_id = a.message_id AND o.id < a.id) \
+    let (message_id, filename, part, rank): (i64, Option<String>, Option<u32>, i64) = sqlx::query_as(
+        "SELECT message_id, filename, part, (SELECT COUNT(*) FROM attachments o WHERE o.message_id = a.message_id AND o.id < a.id) \
          FROM attachments a WHERE id = ?",
     )
     .bind(attachment_id)
@@ -650,10 +802,8 @@ pub async fn materialize_attachment(
     })?;
     let raw = crate::mail::rawstore::get(raw_dir, &hash).await?;
     // Analyse hors de tout `.await` : un `Message` mail-parser ne traverse pas d'attente.
-    let data = extract_attachment(&raw, rank as usize)?;
-    let dir = attachments_dir
-        .join(&account_id)
-        .join(message_id.to_string());
+    let data = extract_attachment(&raw, part, rank as usize)?;
+    let dir = message_dir(attachments_dir, &account_id, message_id);
     crate::private::create_dir_all(&dir).await?;
     let path = dir.join(format!(
         "{rank}_{}",
@@ -1479,6 +1629,156 @@ MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\nCon
             .await
             .is_err());
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// Message rangé avec les anciennes règles (image « inline » d'Apple Mail perdue, corps tronqué) : ses anciennes
+    /// lignes restent lisibles par leur rang, puis la relecture au démarrage le complète, une seule fois.
+    #[tokio::test]
+    async fn relecture_des_messages_ranges_avec_d_anciennes_regles() {
+        let (pool, folder) = setup().await;
+        let base = std::env::temp_dir().join(format!("envelope-test-{}", uuid::Uuid::new_v4()));
+        let (att_dir, raw_dir) = (base.join("att"), base.join("raw"));
+        let raw = "From: a@x.fr\r\nTo: me@x.fr\r\nSubject: Photo\r\nDate: Mon, 2 Mar 2026 10:00:00 +0000\r\nMessage-ID: <apple@x>\r\n\
+MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\nContent-Type: text/plain\r\n\r\nBonjour\r\n\
+--B\r\nContent-Disposition: inline; filename=photo.jpg\r\nContent-Type: image/jpeg; name=photo.jpg\r\nContent-Transfer-Encoding: base64\r\n\r\n/9j/4AAQ\r\n\
+--B\r\nContent-Type: text/plain\r\n\r\nA bientot\r\n\
+--B\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"devis.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nSGVsbG8gUERG\r\n--B--\r\n";
+        let hash = crate::mail::rawstore::put(&raw_dir, raw.as_bytes())
+            .await
+            .unwrap();
+        let loc = MessageLoc {
+            account_id: "a",
+            folder_id: folder,
+            uid: 1,
+            size: None,
+        };
+        let opts = StoreOpts {
+            raw_hash: Some(&hash),
+            lazy_attachments: true,
+            ..Default::default()
+        };
+        let m = parse(raw.as_bytes(), None).unwrap();
+        store_with(&pool, &att_dir, loc, Flags::default(), m, opts)
+            .await
+            .unwrap();
+        // État laissé par les anciennes règles : le PDF seul, sans partie (rang 0 de `attachments()`), et le
+        // premier morceau du texte.
+        for q in [
+            "DELETE FROM attachments",
+            "INSERT INTO attachments (message_id, filename, mime_type, size) SELECT id, 'devis.pdf', 'application/pdf', 9 FROM messages",
+            "UPDATE message_bodies SET body_text = 'Bonjour', body_html = NULL",
+        ] {
+            sqlx::query(q).execute(&pool).await.unwrap();
+        }
+        let old: i64 = sqlx::query_scalar("SELECT id FROM attachments")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let p = materialize_attachment(&pool, &att_dir, &raw_dir, old)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), b"Hello PDF");
+
+        assert_eq!(
+            reparse_if_needed(&pool, &att_dir, &raw_dir).await.unwrap(),
+            1
+        );
+        assert!(!p.exists(), "copies des anciennes lignes retirées");
+        let body: String = sqlx::query_scalar("SELECT body_text FROM message_bodies")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(
+            body.contains("Bonjour") && body.contains("A bientot"),
+            "{body}"
+        );
+        let rows: Vec<(i64, String, Option<u32>)> =
+            sqlx::query_as("SELECT id, filename, part FROM attachments ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let names: Vec<_> = rows.iter().map(|r| r.1.as_str()).collect();
+        assert_eq!(names, ["photo.jpg", "devis.pdf"]);
+        assert!(rows.iter().all(|r| r.2.is_some()));
+        for (id, expected) in [
+            (rows[0].0, &[0xff, 0xd8, 0xff, 0xe0, 0, 0x10][..]),
+            (rows[1].0, b"Hello PDF"),
+        ] {
+            let p = materialize_attachment(&pool, &att_dir, &raw_dir, id)
+                .await
+                .unwrap();
+            assert_eq!(std::fs::read(&p).unwrap(), expected);
+        }
+        // Déjà fait : rien à relire ; et relu à nouveau (version oubliée), rien ne change.
+        assert_eq!(
+            reparse_if_needed(&pool, &att_dir, &raw_dir).await.unwrap(),
+            0
+        );
+        sqlx::query("DELETE FROM settings WHERE key IN (?, ?)")
+            .bind(PARSE_VERSION_KEY)
+            .bind(PARSE_CURSOR_KEY)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            reparse_if_needed(&pool, &att_dir, &raw_dir).await.unwrap(),
+            0
+        );
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// Images « inline » d'Apple Mail dans un `multipart/mixed`, sans `cid:` : RFC 8621 les range dans le corps, pas dans
+    /// les pièces jointes. Elles doivent arriver en pièce jointe, et le texte autour d'elles en entier.
+    #[test]
+    fn images_inline_d_apple_mail() {
+        let image = |name: &str| {
+            format!(
+                "--b\r\nContent-Disposition: inline;\r\n\tfilename={name}\r\nContent-Type: image/jpeg;\r\n\tname=\"{name}\"\r\n\
+                 Content-Transfer-Encoding: base64\r\n\r\n/9j/4AAQ\r\n"
+            )
+        };
+        let text =
+            |t: &str| format!("--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{t}\r\n");
+        let msg = |parts: &str| {
+            let raw = format!(
+                "From: a@x.fr\r\nSubject: s\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n{parts}--b--\r\n"
+            );
+            parse(raw.as_bytes(), None).unwrap()
+        };
+
+        let seule = msg(&image("photo.jpg"));
+        assert_eq!(seule.attachments.len(), 1);
+        assert_eq!(seule.attachments[0].filename.as_deref(), Some("photo.jpg"));
+        assert_eq!(seule.attachments[0].data, [0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
+        assert!(has_real_attachment(&seule.attachments));
+
+        let entre = msg(&format!(
+            "{}{}{}",
+            text("Bonjour"),
+            image("a.jpg"),
+            text("À bientôt")
+        ));
+        assert_eq!(entre.attachments.len(), 1);
+        let body = entre.body_text.unwrap();
+        assert!(
+            body.contains("Bonjour") && body.contains("À bientôt"),
+            "{body}"
+        );
+        let html = entre.body_html.unwrap();
+        assert!(
+            html.contains("Bonjour") && html.contains("À bientôt"),
+            "{html}"
+        );
+
+        // Fichier texte joint « inline » après le message : une pièce jointe, pas la suite du corps.
+        let journal = "--b\r\nContent-Disposition: inline; filename=journal.txt\r\nContent-Type: text/plain; name=journal.txt\r\n\r\nligne de journal\r\n";
+        let fichier = msg(&format!("{}{journal}", text("Voici le journal")));
+        assert_eq!(fichier.attachments.len(), 1);
+        assert_eq!(
+            fichier.attachments[0].filename.as_deref(),
+            Some("journal.txt")
+        );
+        assert!(!fichier.body_text.unwrap().contains("ligne de journal"));
     }
 
     #[test]
