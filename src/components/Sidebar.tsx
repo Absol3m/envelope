@@ -1,6 +1,6 @@
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { Fragment, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { Bot, Check, ChevronsUpDown, Clock, Download, Lock, Mail, ShieldCheck, TriangleAlert, FolderPlus, HardDrive, Inbox, Layers, MoreHorizontal, PenSquare, RefreshCw, Settings, UserPlus, Users } from "lucide-react";
+import { Bot, CalendarDays, Check, ChevronsUpDown, Clock, Download, Lock, Mail, ShieldCheck, TriangleAlert, FolderPlus, HardDrive, Inbox, Layers, MoreHorizontal, PenSquare, RefreshCw, Settings, UserPlus, Users } from "lucide-react";
 import type { DiskEncryption, FolderRow } from "@/lib/api";
 import { formatNumber, relativeTime } from "@/lib/format";
 import { useShallow } from "zustand/react/shallow";
@@ -20,14 +20,17 @@ import { DndIndicator } from "./DndMenu";
 type Icon = NavItemData["icon"];
 
 const ContactsNav = lazy(() => import("./contacts/ContactsNav").then((m) => ({ default: m.ContactsNav })));
-/** Chargé au survol du bouton « Contacts » : l'espace s'ouvre sans attente. */
+const CalendarNav = lazy(() => import("./calendar/CalendarNav").then((m) => ({ default: m.CalendarNav })));
+/** Chargés au survol du bouton de l'espace : il s'ouvre sans attente. */
 const loadContacts = () => void import("./contacts/ContactsView");
+const loadCalendar = () => void import("./calendar/CalendarView");
 
-/** Espaces de l'application (⌘1, ⌘3 comme Outlook ; l'agenda prendra ⌘2). */
+/** Espaces de l'application (⌘1, ⌘2, ⌘3 comme Outlook). */
 function ModuleSwitch() {
   const { module, setModule } = useMail(useShallow((s) => ({ module: s.module, setModule: s.setModule })));
   const items: { id: AppModule; icon: Icon; label: string; kbd: string; preload?: () => void }[] = [
     { id: "mail", icon: Mail, label: t("sidebar:mail"), kbd: "mod+1" },
+    { id: "calendar", icon: CalendarDays, label: t("sidebar:calendar"), kbd: "mod+2", preload: loadCalendar },
     { id: "contacts", icon: Users, label: t("sidebar:contacts"), kbd: "mod+3", preload: loadContacts },
   ];
   return (
@@ -249,7 +252,7 @@ export function Sidebar() {
         </Dropdown.Root>
       </div>}
 
-      {module === "contacts" ? (
+      {module === "calendar" ? null : module === "contacts" ? (
         <div className="px-2.5 pb-2">
           <Tip label={t("contacts:new")} kbd="C" side="right">
             <button onClick={() => void loadContactsStore().then((m) => m.useContacts.getState().startNew())} className="press flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-accent text-[13px] font-medium text-white shadow-card hover:opacity-90">
@@ -265,7 +268,11 @@ export function Sidebar() {
         </Tip>
       </div>}
 
-      {module === "contacts" ? (
+      {module === "calendar" ? (
+        <nav className="min-h-0 flex-1 space-y-px overflow-y-auto px-2.5 pb-3" aria-label={t("sidebar:calendar")}>
+          <Suspense fallback={null}><CalendarNav /></Suspense>
+        </nav>
+      ) : module === "contacts" ? (
         <nav className="min-h-0 flex-1 space-y-px overflow-y-auto px-2.5 pb-3" aria-label={t("sidebar:contacts")}>
           <Suspense fallback={null}><ContactsNav /></Suspense>
         </nav>

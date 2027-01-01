@@ -141,5 +141,19 @@
     "groupTeam": "Atelier Nord team",
     "groupFriends": "Friends",
     "remoteBook": "Contacts"
+  },
+  "calendar": {
+    "personal": "Personal",
+    "standup": "Team stand-up",
+    "planning": "Sprint planning",
+    "planningNotes": "Agenda:\n1. Review of the last sprint\n2. Priorities for the next two weeks\n3. Questions",
+    "review": "Design review",
+    "lunch": "Lunch with Camille",
+    "oneOnOne": "1:1 with Julie",
+    "vendor": "Supplier call",
+    "conference": "Design conference",
+    "dentist": "Dentist",
+    "birthday": "Sophie's birthday",
+    "yoga": "Yoga"
   }
 }

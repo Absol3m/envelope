@@ -4,8 +4,10 @@ import { compileSpec, parseSearch, type SearchableMessage } from "./searchSpec";
 import { classify } from "./categories";
 import { DEFAULT_EXPIRY_DAYS, linkExpires, SHARE_NAMES } from "./share";
 import type { FolderRole } from "./bindings/FolderRole";
+import { demoCalendar } from "./mockCalendar";
 import { demoCardAddresses, demoContacts } from "./mockContacts";
 import type { Account, Backend, Invite, ReminderKind, Rule, Detected, DiskEncryption, LockStatus, OutgoingMessage, Template, DetailAttachment, DetailMessage, FolderRow, McpInfo, PgpAcceptanceInfo, PgpKeyInfo, PgpSigningInfo, ShareKind, ShareService, SmimeCertInfo, ThreadDetail, ThreadQuery, ThreadSummary } from "./api";
+import { delay } from "./mockDelay";
 
 /* Boîte de démonstration : données crédibles, en mémoire. Sert à présenter l'interface sans
    compte (et en navigateur, hors Tauri). Les actions (lire, suivre, archiver) y sont réelles. */
@@ -249,7 +251,6 @@ i18next.on("languageChanged", seed);
 
 // ───────────── Implémentation du Backend ─────────────
 
-const delay = <V>(v: V, ms = 140) => new Promise<V>((r) => setTimeout(() => r(v), ms + Math.random() * 120));
 
 const lastMessage = (t: MockThread) => t.messages[t.messages.length - 1];
 /** Boîte intelligente : catégorie du dernier message, comme le moteur. */
@@ -435,6 +436,7 @@ export const demoBackend: Backend = {
     return delay([...seen.values(), ...extra].slice(0, 8), 60);
   },
   ...demoContacts,
+  ...demoCalendar,
   oauthStatus: () => delay({ google: false, microsoft: false }, 10),
   setOAuthClient: () => Promise.reject(new Error(t("demo:unavailable"))),
   clearOAuthClient: () => Promise.resolve(),

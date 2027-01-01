@@ -117,25 +117,24 @@ pub async fn import_vcards(
     book_id: i64,
 ) -> Result<Option<VcardImport>> {
     let texts = crate::native_text::get();
-    let Some(picked) = app
-        .dialog()
-        .file()
-        .set_title(&texts.vcard_pick_title)
-        .add_filter(&texts.vcard_filter, &["vcf", "vcard"])
-        .blocking_pick_file()
-    else {
-        return Ok(None);
-    };
-    let path = picks::dialog_path(picked)?;
-    let bytes = picks::read_capped(&path, IMPORT_MAX_BYTES, || {
+    let too_large = || {
         AppError::Invalid(msg!(
             "contacts.file_too_large",
             "this contacts file is too large (64 MB at most)"
         ))
-    })
-    .await?;
-    // Les vieux exports (Outlook, téléphones) ne sont pas toujours en UTF-8 : remplacement plutôt que refus.
-    let text = String::from_utf8_lossy(&bytes);
+    };
+    let Some(text) = picks::pick_text(
+        &app,
+        &texts.vcard_pick_title,
+        &texts.vcard_filter,
+        &["vcf", "vcard"],
+        IMPORT_MAX_BYTES,
+        too_large,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
     then_push(&app, super::import(&state.db, book_id, &text).await).map(Some)
 }
 
@@ -150,16 +149,9 @@ pub async fn export_vcards(
     default_name: String,
 ) -> Result<Option<usize>> {
     let texts = crate::native_text::get();
-    let Some(picked) = app
-        .dialog()
-        .file()
-        .set_file_name(crate::mail::export::slug(&default_name) + ".vcf")
-        .add_filter(&texts.vcard_filter, &["vcf"])
-        .blocking_save_file()
-    else {
+    let Some(path) = picks::save_path(&app, &default_name, &texts.vcard_filter, "vcf")? else {
         return Ok(None);
     };
-    let path = picks::dialog_path(picked)?;
     let (text, count) = super::export(&state.db, &ids, book_id).await?;
     tokio::fs::write(&path, text).await?;
     Ok(Some(count))

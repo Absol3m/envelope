@@ -61,6 +61,47 @@ pub async fn read_capped(
     Ok(tokio::fs::read(path).await?)
 }
 
+/// Sélecteur natif d'un fichier texte (carnet `.vcf`, agenda `.ics`…), lu borné ; `None` si l'utilisateur annule. Les
+/// vieux exports (Outlook, téléphones) ne sont pas toujours en UTF-8 : remplacement plutôt que refus.
+pub async fn pick_text(
+    app: &tauri::AppHandle,
+    title: &str,
+    filter: &str,
+    extensions: &[&str],
+    max: u64,
+    too_large: impl FnOnce() -> crate::error::AppError,
+) -> crate::error::Result<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title(title)
+        .add_filter(filter, extensions)
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let bytes = read_capped(&dialog_path(picked)?, max, too_large).await?;
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+/// « Enregistrer sous » (nom proposé d'après `name`, extension `ext`) ; `None` si l'utilisateur annule.
+pub fn save_path(
+    app: &tauri::AppHandle,
+    name: &str,
+    filter: &str,
+    ext: &str,
+) -> crate::error::Result<Option<PathBuf>> {
+    use tauri_plugin_dialog::DialogExt;
+    app.dialog()
+        .file()
+        .set_file_name(format!("{}.{ext}", crate::mail::export::slug(name)))
+        .add_filter(filter, &[ext])
+        .blocking_save_file()
+        .map(dialog_path)
+        .transpose()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

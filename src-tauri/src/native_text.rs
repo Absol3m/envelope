@@ -34,6 +34,8 @@ pub struct NativeTexts {
     pub share_pick_title: String,
     pub vcard_pick_title: String,
     pub vcard_filter: String,
+    pub ics_pick_title: String,
+    pub ics_filter: String,
     pub photo_pick_title: String,
     pub photo_filter: String,
 }

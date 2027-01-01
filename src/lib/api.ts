@@ -66,6 +66,12 @@ export type { Labeled } from "./bindings/Labeled";
 export type { PostalAddress } from "./bindings/PostalAddress";
 export type { VcardImport } from "./bindings/VcardImport";
 export type { SyncAccount } from "./bindings/SyncAccount";
+export type { Calendar } from "./bindings/Calendar";
+export type { EventOccurrence } from "./bindings/EventOccurrence";
+export type { EventDetail } from "./bindings/EventDetail";
+export type { IcsImport } from "./bindings/IcsImport";
+export type { Repeat } from "./bindings/Repeat";
+export type { Weekday } from "./bindings/Weekday";
 export type { SyncKind } from "./bindings/SyncKind";
 export type { ReminderKind } from "./bindings/ReminderKind";
 export type { Rule } from "./bindings/Rule";
@@ -96,6 +102,10 @@ import type { ContactSummary } from "./bindings/ContactSummary";
 import type { GroupSuggestion } from "./bindings/GroupSuggestion";
 import type { VcardImport } from "./bindings/VcardImport";
 import type { SyncAccount } from "./bindings/SyncAccount";
+import type { Calendar } from "./bindings/Calendar";
+import type { EventOccurrence } from "./bindings/EventOccurrence";
+import type { EventDetail } from "./bindings/EventDetail";
+import type { IcsImport } from "./bindings/IcsImport";
 import type { Detected } from "./bindings/Detected";
 import type { DiskEncryption } from "./bindings/DiskEncryption";
 import type { DraftData } from "./bindings/DraftData";
@@ -289,6 +299,20 @@ export interface Backend {
   removeSyncAccount(id: string): Promise<void>;
   /** Lance la synchro (d'un compte, ou de tous) ; l'événement `contacts:changed` en annonce la fin. */
   syncContacts(id: string | null): Promise<void>;
+  calendars(): Promise<Calendar[]>;
+  createCalendar(name: string, color: string): Promise<number>;
+  /** Nom (agenda local seulement), couleur (`#rrggbb`), visibilité ; `null` : inchangé. */
+  updateCalendar(id: number, name: string | null, color: string | null, visible: boolean | null): Promise<void>;
+  deleteCalendar(id: number): Promise<void>;
+  /** Occurrences des agendas visibles du jour `from` au jour `to` (exclu, `AAAA-MM-JJ`), en heure murale du fuseau
+   *  `tz` (nom IANA) : répétitions, exceptions et fuseaux sont calculés par le moteur. */
+  calendarOccurrences(from: string, to: string, tz: string): Promise<EventOccurrence[]>;
+  eventDetail(id: number, comp: number): Promise<EventDetail>;
+  deleteEvents(ids: number[]): Promise<void>;
+  /** Sélecteur natif puis import d'un `.ics` (`null` : annulé). */
+  importIcs(calendarId: number): Promise<IcsImport | null>;
+  /** « Enregistrer sous » puis export de l'agenda ; nombre d'événements, `null` si annulé. */
+  exportIcs(calendarId: number, defaultName: string): Promise<number | null>;
   /** Télécharge le contenu d'un message volumineux (en-tête seul à la synchro). */
   downloadMessage(messageId: number): Promise<void>;
   pgpListKeys(): Promise<PgpKeyInfo[]>;
@@ -456,6 +480,15 @@ export const tauriBackend: Backend = {
   addJmapSyncAccount: (mailAccountId) => invoke("add_jmap_sync_account", { mailAccountId }),
   removeSyncAccount: (id) => invoke("remove_sync_account", { id }),
   syncContacts: (id) => invoke("sync_contacts", { id }),
+  calendars: () => invoke("calendars"),
+  createCalendar: (name, color) => invoke("create_calendar", { name, color }),
+  updateCalendar: (id, name, color, visible) => invoke("update_calendar", { id, name, color, visible }),
+  deleteCalendar: (id) => invoke("delete_calendar", { id }),
+  calendarOccurrences: (from, to, tz) => invoke("calendar_occurrences", { from, to, tz }),
+  eventDetail: (id, comp) => invoke("event_detail", { id, comp }),
+  deleteEvents: (ids) => invoke("delete_events", { ids }),
+  importIcs: (calendarId) => invoke("import_ics", { calendarId }),
+  exportIcs: (calendarId, defaultName) => invoke("export_ics", { calendarId, defaultName }),
   contactPhotoSrc: (c) => (c.hasPhoto ? `${convertFileSrc(String(c.id), "contact-photo")}?v=${encodeURIComponent(c.updatedAt)}` : null),
   messageInvite: (messageId) => invoke("message_invite", { messageId }),
   replyToInvite: (messageId, reply, subject, body) => invoke("reply_to_invite", { messageId, reply, subject, body }),

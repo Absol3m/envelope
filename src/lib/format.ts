@@ -17,7 +17,7 @@ function cached<F extends Formatter>(kind: string, options: object, make: (loc: 
   if (!f) formatters.set(key, (f = make(locale())));
   return f as F;
 }
-const dtf = (options: Intl.DateTimeFormatOptions) => cached("d", options, (l) => new Intl.DateTimeFormat(l, options));
+export const dtf = (options: Intl.DateTimeFormatOptions) => cached("d", options, (l) => new Intl.DateTimeFormat(l, options));
 const time = () => dtf({ hour: "2-digit", minute: "2-digit" });
 const weekdayShort = () => dtf({ weekday: "short" });
 const dayMonth = () => dtf({ day: "numeric", month: "short" });

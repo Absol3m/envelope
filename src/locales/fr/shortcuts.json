@@ -17,5 +17,10 @@
   "application": "Application",
   "thisHelp": "Cette aide",
   "title": "Raccourcis clavier",
-  "pin": "Épingler / détacher"
+  "pin": "Épingler / détacher",
+  "calendar": "Agenda",
+  "calendarToday": "Aller à aujourd'hui",
+  "calendarStep": "Période suivante / précédente",
+  "calendarViews": "Jour, semaine, mois, liste",
+  "spaces": "Courrier, agenda, contacts"
 }

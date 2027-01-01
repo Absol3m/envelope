@@ -3,9 +3,9 @@
 import type { AddressBook, Backend, Contact, ContactDraft, ContactFields, ContactSummary, GroupSuggestion, Labeled, SyncAccount, SyncKind } from "./api";
 import { DEFAULT_BOOK, emptyFields } from "./contactFields";
 import { t } from "./i18n";
+import { delay } from "./mockDelay";
 
 const c = (key: string) => t(`demo:contacts.${key}`);
-const delay = <V>(v: V, ms = 80) => new Promise<V>((r) => setTimeout(() => r(v), ms));
 
 const BOOKS: AddressBook[] = [{ id: DEFAULT_BOOK, syncAccountId: null, name: null, readOnly: false, count: 0 }];
 const CARDS: (Contact & { uid: string; members: string[] })[] = [];

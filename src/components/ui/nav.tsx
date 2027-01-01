@@ -1,8 +1,12 @@
-// Éléments de la barre latérale partagés par les espaces (courrier, contacts) : entrée de navigation, saisie d'un nom.
-import { useState, type DragEvent } from "react";
+// Éléments de la barre latérale partagés par les espaces (courrier, agenda, contacts) : entrée de navigation,
+// titre de section, menu d'une entrée, saisie d'un nom.
+import * as Dropdown from "@radix-ui/react-dropdown-menu";
+import { MoreHorizontal } from "lucide-react";
+import { useState, type DragEvent, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { t } from "@/lib/i18n";
 import { DRAG_TYPE, parseDragIds, type NavItem as NavItemData } from "@/lib/views";
+import { menuContentCls } from "./primitives";
 
 type Icon = NavItemData["icon"];
 
@@ -52,5 +56,34 @@ export function NameInput({ value, onChange, onDone, onCancel, label = t("sideba
       }}
       className="selectable my-px h-[30px] w-full rounded-md border border-accent/60 bg-bg px-2.5 text-[13px] outline-none ring-[3px] ring-accent-soft"
     />
+  );
+}
+
+/** Titre de section ; `caps` : en petites capitales (pas pour un nom de compte, une adresse). */
+export function NavHeading({ children, action, caps = true }: { children: ReactNode; action?: ReactNode; caps?: boolean }) {
+  return (
+    <>
+      <div className="flex items-center px-2.5 pb-1 pt-4 max-[1100px]:hidden">
+        <p className={cn("min-w-0 flex-1 truncate text-faint", caps ? "text-[10.5px] font-semibold uppercase tracking-wider" : "text-[12px] font-semibold")}>{children}</p>
+        {action}
+      </div>
+      <div className="hidden pt-3 max-[1100px]:block" />
+    </>
+  );
+}
+
+/** Menu d'actions d'une entrée, révélé au survol de son parent (`group/item`). */
+export function ItemMenu({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+  return (
+    <Dropdown.Root>
+      <Dropdown.Trigger asChild>
+        <button aria-label={label} className={cn("press hidden rounded p-1 text-muted hover:text-fg group-hover/item:block data-[state=open]:block max-[1100px]:hidden", className)}>
+          <MoreHorizontal size={14} />
+        </button>
+      </Dropdown.Trigger>
+      <Dropdown.Portal>
+        <Dropdown.Content align="start" sideOffset={4} className={cn(menuContentCls, "anim-fade-in z-[70] min-w-[200px]")}>{children}</Dropdown.Content>
+      </Dropdown.Portal>
+    </Dropdown.Root>
   );
 }

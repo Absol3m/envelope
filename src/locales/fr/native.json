@@ -14,6 +14,8 @@
   "sharePickTitle": "Fichiers à envoyer par lien",
   "vcardPickTitle": "Choisir un fichier de contacts (vCard)",
   "vcardFilter": "Contacts (vCard)",
+  "icsPickTitle": "Choisir un fichier d'agenda (iCalendar)",
+  "icsFilter": "Agenda (iCalendar)",
   "photoPickTitle": "Choisir une photo",
   "photoFilter": "Image"
 }

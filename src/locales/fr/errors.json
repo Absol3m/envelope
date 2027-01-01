@@ -287,6 +287,17 @@
       "refused": "Microsoft a refusé l'accès aux contacts.",
       "http": "Microsoft Graph a répondu {{status}}.",
       "too_many_pages": "Trop de contacts à lire d'un coup."
+    },
+    "calendar": {
+      "event_not_found": "Événement introuvable",
+      "name": "Un nom d'agenda est requis (200 caractères au plus)",
+      "color": "Couleur non valable : {{color}}",
+      "default": "L'agenda par défaut ne peut pas être supprimé",
+      "not_found": "Agenda introuvable",
+      "read_only": "Cet agenda est en lecture seule",
+      "no_events": "Ce fichier ne contient aucun événement",
+      "date": "Date non valable : {{date}}",
+      "file_too_large": "Ce fichier d'agenda est trop volumineux (64 Mo au plus)"
     }
   },
   "load": "Chargement impossible",

@@ -287,6 +287,17 @@
       "refused": "Microsoft refused access to the contacts.",
       "http": "Microsoft Graph answered {{status}}.",
       "too_many_pages": "Too many contacts to read at once."
+    },
+    "calendar": {
+      "event_not_found": "Event not found",
+      "name": "A calendar name is required (200 characters at most)",
+      "color": "Invalid color: {{color}}",
+      "default": "The default calendar can't be deleted",
+      "not_found": "Calendar not found",
+      "read_only": "This calendar is read-only",
+      "no_events": "This file contains no event",
+      "date": "Invalid date: {{date}}",
+      "file_too_large": "This calendar file is too large (64 MB at most)"
     }
   },
   "load": "Couldn't load",

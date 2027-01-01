@@ -43,7 +43,7 @@ async function settleBatch<T>(items: readonly T[], run: (item: T) => Promise<unk
 }
 
 
-export type AppModule = "mail" | "contacts";
+export type AppModule = "mail" | "calendar" | "contacts";
 
 interface State {
   backend: Backend;

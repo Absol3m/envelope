@@ -10,6 +10,7 @@ mod address_book;
 mod attachment_protocol;
 mod attachments;
 mod backoff;
+pub(crate) mod calendar;
 mod clock;
 mod commands;
 mod dav;
@@ -185,6 +186,16 @@ pub fn run() {
             let pool =
                 tauri::async_runtime::block_on(db::init_with_backups(&db_path, Some(&backups)))?;
             let lock_config = tauri::async_runtime::block_on(lock::load_config(&pool))?;
+            {
+                let pool = pool.clone();
+                tauri::async_runtime::spawn(async move {
+                    match calendar::reindex_if_needed(&pool).await {
+                        Ok(0) => {}
+                        Ok(n) => tracing::info!("calendar: {n} events reindexed"),
+                        Err(e) => tracing::warn!("calendar reindex failed: {e}"),
+                    }
+                });
+            }
             tracing::info!("SQLite database ready: {}", db_path.display());
 
             let attachments_dir = data_dir.join("attachments");
@@ -341,6 +352,15 @@ pub fn run() {
             address_book::commands::export_vcards,
             address_book::commands::pick_contact_photo,
             address_book::commands::remove_contact_photo,
+            calendar::commands::calendars,
+            calendar::commands::create_calendar,
+            calendar::commands::update_calendar,
+            calendar::commands::delete_calendar,
+            calendar::commands::calendar_occurrences,
+            calendar::commands::event_detail,
+            calendar::commands::delete_events,
+            calendar::commands::import_ics,
+            calendar::commands::export_ics,
             address_book::commands::sync_accounts,
             address_book::commands::add_dav_account,
             address_book::commands::add_oauth_sync_account,

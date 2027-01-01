@@ -143,3 +143,16 @@ export function Section({ title, hint, children }: { title: string; hint?: strin
     </section>
   );
 }
+
+/** Ligne d'une fiche (contact, événement) : icône, libellé facultatif, valeur. */
+export function DetailRow({ icon: Icon, label, children }: { icon: React.ComponentType<{ size?: number; className?: string }>; label?: string; children: ReactNode }) {
+  return (
+    <div className="flex gap-3 py-1.5">
+      <Icon size={15} className="mt-[3px] shrink-0 text-faint" />
+      <div className="min-w-0 flex-1">
+        {label && <div className="text-[11px] text-muted">{label}</div>}
+        <div className="break-words text-[13.5px]">{children}</div>
+      </div>
+    </div>
+  );
+}

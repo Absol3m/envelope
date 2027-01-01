@@ -8,12 +8,10 @@ import { collator } from "./format";
 import { t as tr } from "./i18n";
 import { invalidateSenderCards } from "./senderCards";
 import { useMail } from "./store";
-import { errText } from "./utils";
+import { fail, lastRequest, writer } from "./storeKit";
 
 const backend = () => useMail.getState().backend;
 const toast = (message: string) => useMail.getState().toast({ message, duration: 3000 });
-/** Message d'erreur traduit (`key` attend `{{error}}`). */
-export const fail = (key: string) => (e: unknown) => useMail.getState().toast({ message: tr(key, { error: errText(e) }), tone: "error", duration: 7000 });
 
 export const labelText = (l: ContactLabel) => tr(`contacts:label.${l}`);
 export const photoOf = (c: { id: number; hasPhoto: boolean; updatedAt: string }) => backend().contactPhotoSrc(c);
@@ -95,16 +93,16 @@ interface ContactsState {
 
 export const useContacts = create<ContactsState>((set, get) => {
   /** Relit la liste de la vue ; la dernière demande l'emporte (frappe rapide dans la recherche). */
-  let seq = 0;
+  const start = lastRequest();
   const reloadList = async () => {
     const { bookId, groupId, query } = get();
-    const mine = ++seq;
+    const current = start();
     set({ loading: true });
     try {
       const rows = await backend().listContacts(bookId, groupId, query);
-      if (mine === seq) set({ list: sortContacts(rows), loading: false });
+      if (current()) set({ list: sortContacts(rows), loading: false });
     } catch (e) {
-      if (mine === seq) set({ loading: false });
+      if (current()) set({ loading: false });
       fail("contacts:loadFailed")(e);
     }
   };
@@ -113,17 +111,7 @@ export const useContacts = create<ContactsState>((set, get) => {
     set({ books, groups: sortContacts(groups), accounts, syncing: [] });
   };
   /** Écriture : erreur affichée, puis (si elle a réussi) carnet relu et fiches des expéditeurs oubliées. */
-  async function mutate<T>(action: () => Promise<T>, errorKey: string): Promise<T | undefined> {
-    try {
-      const out = await action();
-      invalidateSenderCards();
-      await get().refresh();
-      return out;
-    } catch (e) {
-      fail(errorKey)(e);
-      return undefined;
-    }
-  }
+  const mutate = writer(() => { invalidateSenderCards(); return get().refresh(); });
   return {
     books: [], groups: [], bookId: null, groupId: null, query: "", list: [], loading: true, selectedId: null, contact: null, editing: null, duplicatesOpen: false, accounts: [], syncing: [], addAccountOpen: false,
     async refresh() {

@@ -17,5 +17,10 @@
   "application": "Application",
   "thisHelp": "This help",
   "title": "Keyboard shortcuts",
-  "pin": "Pin / unpin"
+  "pin": "Pin / unpin",
+  "calendar": "Calendar",
+  "calendarToday": "Go to today",
+  "calendarStep": "Next / previous period",
+  "calendarViews": "Day, week, month, list",
+  "spaces": "Mail, calendar, contacts"
 }

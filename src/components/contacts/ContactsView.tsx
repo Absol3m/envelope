@@ -1,6 +1,6 @@
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { Cake, Copy, Download, Globe, ImagePlus, Mail, MapPin, MoreHorizontal, Pencil, Phone, Search, StickyNote, UserPlus, Users } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Contact, ContactSummary, Labeled } from "@/lib/api";
 import { useComposer } from "@/lib/composer";
@@ -9,8 +9,9 @@ import { birthday } from "@/lib/format";
 import { t as tr } from "@/lib/i18n";
 import { dragRegion, isEditable } from "@/lib/platform";
 import { useMail } from "@/lib/store";
+import { useModuleKeys } from "@/hooks/useModuleKeys";
 import { cn, openExternal } from "@/lib/utils";
-import { Avatar, btnGhost, btnPrimary, IconButton, inputCls, menuContentCls, menuItemCls, Spinner } from "../ui/primitives";
+import { Avatar, btnGhost, DetailRow, btnPrimary, IconButton, inputCls, menuContentCls, menuItemCls, Spinner } from "../ui/primitives";
 
 const ContactEditor = lazy(() => import("./ContactEditor").then((m) => ({ default: m.ContactEditor })));
 const DuplicatesDialog = lazy(() => import("./DuplicatesDialog").then((m) => ({ default: m.DuplicatesDialog })));
@@ -35,29 +36,23 @@ export function ContactsView() {
 
 /** J/K ou flèches : fiche suivante ou précédente ; / : recherche ; C : nouvelle fiche ; E ou Entrée : modifier ; Échap. */
 function useContactShortcuts() {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const mail = useMail.getState();
-      if (mail.module !== "contacts" || mail.paletteOpen || mail.settingsTab || mail.helpOpen || useComposer.getState().draft) return;
-      const s = useContacts.getState();
-      if (e.key === "Escape" && !s.duplicatesOpen && !s.addAccountOpen) { if (s.editing) s.cancelEdit(); else void s.select(null); return; }
-      if (isEditable(e.target) || e.metaKey || e.ctrlKey || e.altKey || s.editing || s.duplicatesOpen || s.addAccountOpen) return;
-      const move = (d: number) => {
-        const i = s.list.findIndex((c) => c.id === s.selectedId);
-        const next = s.list[Math.min(s.list.length - 1, Math.max(0, i + d))];
-        if (next) { e.preventDefault(); void s.select(next.id); document.querySelector(`[data-contact="${next.id}"]`)?.scrollIntoView({ block: "nearest" }); }
-      };
-      switch (e.key) {
-        case "j": case "ArrowDown": move(1); break;
-        case "k": case "ArrowUp": move(-1); break;
-        case "/": e.preventDefault(); document.getElementById("contact-search")?.focus(); break;
-        case "c": e.preventDefault(); s.startNew(); break;
-        case "e": case "Enter": if (s.contact) { e.preventDefault(); s.edit(); } break;
-      }
+  useModuleKeys("contacts", (e) => {
+    const s = useContacts.getState();
+    if (e.key === "Escape" && !s.duplicatesOpen && !s.addAccountOpen) { if (s.editing) s.cancelEdit(); else void s.select(null); return; }
+    if (isEditable(e.target) || e.metaKey || e.ctrlKey || e.altKey || s.editing || s.duplicatesOpen || s.addAccountOpen) return;
+    const move = (d: number) => {
+      const i = s.list.findIndex((c) => c.id === s.selectedId);
+      const next = s.list[Math.min(s.list.length - 1, Math.max(0, i + d))];
+      if (next) { e.preventDefault(); void s.select(next.id); document.querySelector(`[data-contact="${next.id}"]`)?.scrollIntoView({ block: "nearest" }); }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+    switch (e.key) {
+      case "j": case "ArrowDown": move(1); break;
+      case "k": case "ArrowUp": move(-1); break;
+      case "/": e.preventDefault(); document.getElementById("contact-search")?.focus(); break;
+      case "c": e.preventDefault(); s.startNew(); break;
+      case "e": case "Enter": if (s.contact) { e.preventDefault(); s.edit(); } break;
+    }
+  });
 }
 
 function ContactList() {
@@ -141,19 +136,6 @@ function ContactPane() {
   return <ContactCard c={contact} />;
 }
 
-/** Ligne d'une fiche : icône, libellé (Domicile, Travail…), valeur. */
-function Row({ icon: Icon, label, children }: { icon: typeof Mail; label?: string; children: ReactNode }) {
-  return (
-    <div className="flex gap-3 py-1.5">
-      <Icon size={15} className="mt-[3px] shrink-0 text-faint" />
-      <div className="min-w-0 flex-1">
-        {label && <div className="text-[11px] text-muted">{label}</div>}
-        <div className="break-words text-[13.5px]">{children}</div>
-      </div>
-    </div>
-  );
-}
-
 const valueLabel = (l: Labeled) => labelText(l.label) + (l.pref ? ` · ${tr("contacts:preferred")}` : "");
 
 function copy(text: string) {
@@ -218,27 +200,27 @@ function ContactCard({ c }: { c: Contact }) {
 
           {(hasDetails || !c.group) && <div className="mt-6 select-text divide-y divide-border rounded-xl border border-border px-4 py-1">
             {c.emails.map((e) => (
-              <Row key={`e${e.value}`} icon={Mail} label={valueLabel(e)}>
+              <DetailRow key={`e${e.value}`} icon={Mail} label={valueLabel(e)}>
                 <button className="text-accent hover:underline" onClick={() => write([{ name: c.fullName, address: e.value }])}>{e.value}</button>
-              </Row>
+              </DetailRow>
             ))}
             {c.phones.map((p) => (
-              <Row key={`p${p.value}`} icon={Phone} label={valueLabel(p)}>
+              <DetailRow key={`p${p.value}`} icon={Phone} label={valueLabel(p)}>
                 <span className="inline-flex items-center gap-1.5">{p.value}<IconButton label={tr("contacts:copy")} onClick={() => copy(p.value)}><Copy size={13} /></IconButton></span>
-              </Row>
+              </DetailRow>
             ))}
             {c.addresses.map((a, i) => (
-              <Row key={`a${i}`} icon={MapPin} label={labelText(a.label)}>
+              <DetailRow key={`a${i}`} icon={MapPin} label={labelText(a.label)}>
                 <span className="whitespace-pre-line">{[a.street, [a.postcode, a.locality].filter(Boolean).join(" "), a.region, a.country].filter(Boolean).join("\n")}</span>
-              </Row>
+              </DetailRow>
             ))}
-            {c.birthday && <Row icon={Cake} label={tr("contacts:birthday")}>{birthday(c.birthday)}</Row>}
+            {c.birthday && <DetailRow icon={Cake} label={tr("contacts:birthday")}>{birthday(c.birthday)}</DetailRow>}
             {c.urls.map((u) => (
-              <Row key={`u${u.value}`} icon={Globe} label={labelText(u.label)}>
+              <DetailRow key={`u${u.value}`} icon={Globe} label={labelText(u.label)}>
                 {/^https?:\/\//i.test(u.value) ? <button className="text-accent hover:underline" onClick={() => void openExternal(u.value)}>{u.value}</button> : u.value}
-              </Row>
+              </DetailRow>
             ))}
-            {c.note && <Row icon={StickyNote} label={tr("contacts:note")}><span className="whitespace-pre-wrap">{c.note}</span></Row>}
+            {c.note && <DetailRow icon={StickyNote} label={tr("contacts:note")}><span className="whitespace-pre-wrap">{c.note}</span></DetailRow>}
             {!hasDetails && <p className="py-3 text-[13px] text-faint">{tr("contacts:nothing")}</p>}
           </div>}
 

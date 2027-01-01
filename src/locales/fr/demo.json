@@ -141,5 +141,19 @@
     "groupTeam": "Équipe Atelier Nord",
     "groupFriends": "Amis",
     "remoteBook": "Contacts"
+  },
+  "calendar": {
+    "personal": "Personnel",
+    "standup": "Point d'équipe",
+    "planning": "Planification du sprint",
+    "planningNotes": "Ordre du jour :\n1. Bilan du dernier sprint\n2. Priorités des deux prochaines semaines\n3. Questions",
+    "review": "Revue de maquettes",
+    "lunch": "Déjeuner avec Camille",
+    "oneOnOne": "Point avec Julie",
+    "vendor": "Appel fournisseur",
+    "conference": "Conférence design",
+    "dentist": "Dentiste",
+    "birthday": "Anniversaire de Sophie",
+    "yoga": "Yoga"
   }
 }

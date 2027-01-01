@@ -59,6 +59,7 @@
   "actionsPending_other": "{{count}} offline actions pending",
   "actionsPendingHint": "Made while the server was unreachable: they will be sent at the next sync",
   "mail": "Mail",
+  "calendar": "Calendar",
   "contacts": "Contacts",
   "spaces": "Spaces"
 }

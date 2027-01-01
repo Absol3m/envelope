@@ -59,6 +59,7 @@
   "actionsPending_other": "{{count}} actions hors ligne en attente",
   "actionsPendingHint": "Faites pendant que le serveur était injoignable : elles seront transmises à la prochaine synchronisation",
   "mail": "Courrier",
+  "calendar": "Agenda",
   "contacts": "Contacts",
   "spaces": "Espaces"
 }

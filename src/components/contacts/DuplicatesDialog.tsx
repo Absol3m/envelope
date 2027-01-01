@@ -1,7 +1,8 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useState } from "react";
 import type { ContactSummary } from "@/lib/api";
-import { fail, photoOf, useContacts } from "@/lib/contacts";
+import { photoOf, useContacts } from "@/lib/contacts";
+import { fail } from "@/lib/storeKit";
 import { t as tr } from "@/lib/i18n";
 import { useMail } from "@/lib/store";
 import { cn } from "@/lib/utils";

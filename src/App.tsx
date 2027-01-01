@@ -32,6 +32,7 @@ const LockScreen = lazy(() => import("@/components/LockScreen").then((m) => ({ d
 const ScheduledDialog = lazy(() => import("@/components/ScheduledDialog").then((m) => ({ default: m.ScheduledDialog })));
 const ImportDialog = lazy(() => import("@/components/ImportDialog").then((m) => ({ default: m.ImportDialog })));
 const ContactsView = lazy(() => import("@/components/contacts/ContactsView").then((m) => ({ default: m.ContactsView })));
+const CalendarView = lazy(() => import("@/components/calendar/CalendarView").then((m) => ({ default: m.CalendarView })));
 const ShortcutsHelp = lazy(() => import("@/components/Shortcuts").then((m) => ({ default: m.ShortcutsHelp })));
 
 /** Objet affiché dans un message d'état : « (sans objet) » quand il est vide. */
@@ -111,7 +112,9 @@ export default function App() {
           className="grid h-full grid-cols-[232px_minmax(340px,420px)_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] max-[1100px]:grid-cols-[60px_minmax(320px,380px)_minmax(0,1fr)]"
         >
           <Sidebar />
-          {module === "contacts" ? (
+          {module === "calendar" ? (
+            <Suspense fallback={null}><CalendarView /></Suspense>
+          ) : module === "contacts" ? (
             <Suspense fallback={null}><ContactsView /></Suspense>
           ) : (
             <>

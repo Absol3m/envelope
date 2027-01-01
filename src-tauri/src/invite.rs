@@ -139,7 +139,7 @@ struct Parsed {
     sequence: i64,
 }
 
-fn text(comp: &ICalendarComponent, prop: ICalendarProperty) -> Option<String> {
+pub(crate) fn text(comp: &ICalendarComponent, prop: ICalendarProperty) -> Option<String> {
     comp.property(&prop)
         .and_then(|e| e.values.first())
         .and_then(ICalendarValue::as_text)
@@ -163,7 +163,7 @@ fn address(entry: &ICalendarEntry) -> Option<String> {
         .map(str::to_ascii_lowercase)
 }
 
-fn person(entry: &ICalendarEntry) -> Option<Person> {
+pub(crate) fn person(entry: &ICalendarEntry) -> Option<Person> {
     Some(Person {
         email: address(entry)?,
         name: param_text(entry, &ICalendarParameterName::Cn)
@@ -171,6 +171,18 @@ fn person(entry: &ICalendarEntry) -> Option<Person> {
             .filter(|n| !n.is_empty())
             .map(str::to_string),
     })
+}
+
+/// Participants d'un événement (ceux sans adresse sont ignorés).
+pub(crate) fn attendees(comp: &ICalendarComponent) -> Vec<Attendee> {
+    comp.properties(&ICalendarProperty::Attendee)
+        .filter_map(|e| {
+            Some(Attendee {
+                person: person(e)?,
+                status: partstat(e),
+            })
+        })
+        .collect()
 }
 
 fn partstat(entry: &ICalendarEntry) -> PartStat {
@@ -216,19 +228,9 @@ fn parse(ics: &str) -> Option<Parsed> {
         None => InviteMethod::Publish,
         Some(_) => InviteMethod::Other,
     };
-    let is_event = |c: &ICalendarComponent| c.component_type == ICalendarComponentType::VEvent;
-    let event = calendar
-        .components
-        .iter()
-        .position(|c| is_event(c) && !c.has_property(&ICalendarProperty::RecurrenceId))
-        .or_else(|| calendar.components.iter().position(is_event))?;
+    let event = crate::calendar::ics::master_id(&calendar)?;
     let comp = &calendar.components[event];
-
-    let dtstart = comp.property(&ICalendarProperty::Dtstart);
-    let all_day = dtstart
-        .and_then(|e| e.values.first())
-        .and_then(ICalendarValue::as_partial_date_time)
-        .is_some_and(|d| !d.has_time());
+    let all_day = crate::calendar::ics::all_day(comp);
     // Première occurrence (fuseaux de l'invitation, y compris les noms Windows d'Outlook ; sans fuseau : heure murale).
     let first = calendar
         .expand_dates(Tz::Floating, 1)
@@ -236,28 +238,17 @@ fn parse(ics: &str) -> Option<Parsed> {
         .into_iter()
         .find(|e| e.comp_id as usize == event);
     let (start, end) = match &first {
-        Some(e) => {
-            let end = match &e.end {
-                calcard::icalendar::dates::TimeOrDelta::Time(t) => *t,
-                calcard::icalendar::dates::TimeOrDelta::Delta(d) => e.start + *d,
-            };
-            (Some(when(&e.start)), Some(when(&end)))
-        }
+        Some(e) => (
+            Some(when(&e.start)),
+            Some(when(&crate::calendar::ics::end_of(e))),
+        ),
         None => (None, None),
     };
 
     let organizer = comp
         .property(&ICalendarProperty::Organizer)
         .and_then(person);
-    let mut attendees: Vec<Attendee> = comp
-        .properties(&ICalendarProperty::Attendee)
-        .filter_map(|e| {
-            Some(Attendee {
-                person: person(e)?,
-                status: partstat(e),
-            })
-        })
-        .collect();
+    let mut attendees = attendees(comp);
     let attendee_count = attendees.len();
     attendees.truncate(MAX_ATTENDEES);
     let cancelled =

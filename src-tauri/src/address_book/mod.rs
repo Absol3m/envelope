@@ -110,7 +110,7 @@ pub struct GroupSuggestion {
     pub members: Vec<Addr>,
 }
 
-fn now_rfc3339() -> String {
+pub(crate) fn now_rfc3339() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
