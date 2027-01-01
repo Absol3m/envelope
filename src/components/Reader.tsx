@@ -196,7 +196,10 @@ function Attachments({ items, html }: { items: DetailAttachment[]; html?: string
   // WebKitGTK (Linux) n'a pas de lecteur PDF : le PDF s'ouvre dans l'application du système.
   const inApp = (a: DetailAttachment) => a.previewable && !(isLinux && a.mimeType.toLowerCase() === "application/pdf");
   const shown = items.filter(isShown);
-  const chips = items.filter((a) => !isShown(a));
+  // Comme dans Mail, une image affichée dans le corps n'a pas de pastille (« Tout enregistrer » la garde).
+  const chips = items.filter((a) => !isShown(a) && !(inBody(a) && a.previewable));
+  // Une image visible seulement dans le corps s'enregistre par ce bouton.
+  const saveAll = items.length > 1 || shown.length + chips.length < items.length;
   const fail = (key: "reader:openFailed" | "reader:saveFailed") => (e: unknown) => toast({ message: tr(key, { error: String(e) }), tone: "error" });
   const open = (a: DetailAttachment) => backend.openAttachment(a.id).catch(fail("reader:openFailed"));
   // Glisser hors de la fenêtre : le système prend la main (glisser natif), pas le glisser HTML de la vue web.
@@ -205,7 +208,7 @@ function Attachments({ items, html }: { items: DetailAttachment[]; html?: string
   return (
     <div className="mt-3 flex flex-col items-start gap-2">
       {shown.map((a) => <InlineImage key={a.id} item={a} onOpen={() => setPreview(a)} onSave={() => void save([a])} onFail={() => setUnshown((s) => new Set(s).add(a.id))} onDragOut={() => dragOut(a)} />)}
-      {(chips.length > 0 || items.length > 1) && <div className="flex flex-wrap items-center gap-2">
+      {(chips.length > 0 || saveAll) && <div className="flex flex-wrap items-center gap-2">
       {chips.map((a) => {
         const Icon = attachmentIcon(a.mimeType);
         return (
@@ -221,7 +224,7 @@ function Attachments({ items, html }: { items: DetailAttachment[]; html?: string
           </div>
         );
       })}
-      {items.length > 1 && <button onClick={() => void save(items)} className="press rounded-md px-2 py-1 text-[12px] text-muted hover:bg-hover hover:text-fg">{tr("reader:saveAll")}</button>}
+      {saveAll && <button onClick={() => void save(items)} className="press rounded-md px-2 py-1 text-[12px] text-muted hover:bg-hover hover:text-fg">{tr(items.length > 1 ? "reader:saveAll" : "reader:save")}</button>}
       </div>}
       {preview && <AttachmentPreview item={preview} onClose={() => setPreview(null)} onSave={() => void save([preview])} onOpen={() => void open(preview)} />}
     </div>

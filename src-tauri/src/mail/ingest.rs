@@ -199,9 +199,8 @@ pub fn parse_with(
                 .map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or("octet-stream")))
                 .unwrap_or_else(|| "application/octet-stream".into());
             let size = p.decoded_len();
-            let content_id = p
-                .content_id()
-                .map(|c| c.trim_matches(|ch| ch == '<' || ch == '>').to_string());
+            let content_id = super::mime_util::body_image_cid(&p)
+                .or_else(|| super::mime_util::content_id(&p).map(str::to_string));
             let inline_image = content_id.is_some() && mime.starts_with("image/");
             let eager = size <= EAGER_ATTACHMENT_MAX || (inline_image && size <= INLINE_IMAGE_MAX);
             ParsedAttachment {
@@ -649,14 +648,15 @@ fn message_dir(attachments_dir: &Path, account_id: &str, message_row: i64) -> st
 
 /// Version des règles de `parse_with` (corps, pièces jointes) : à augmenter quand elles changent (et `needs_reparse`
 /// avec). Une migration SQL ne sait pas relire un message ; ceux rangés avant sont relus au démarrage.
-/// 1 : médias « inline » du corps (images d'Apple Mail) en pièces jointes, corps lu en entier.
-const PARSE_VERSION: i64 = 1;
+/// 1 : médias « inline » du corps (images d'Apple Mail) en pièces jointes, corps lu en entier ; 2 : ces images
+/// affichées à leur place dans le corps HTML (`cid:`), comme dans Mail.
+const PARSE_VERSION: i64 = 2;
 const PARSE_VERSION_KEY: &str = "mail.parse_version";
 /// Avancement de la relecture (`version:dernier id`) : reprise au démarrage suivant si l'application est quittée avant.
 const PARSE_CURSOR_KEY: &str = "mail.parse_cursor";
 const REPARSE_BATCH: i64 = 200;
 
-/// Message brut que les règles de la version 1 lisent autrement : corps en plusieurs parties ou avec un média. Les
+/// Message brut que les règles des versions 1 et 2 lisent autrement : corps en plusieurs parties ou avec un média. Les
 /// autres (presque tous) ne sont ni analysés en entier ni comparés à la base.
 fn needs_reparse(raw: &[u8]) -> Option<ParsedMessage> {
     let msg = MessageParser::default().parse(raw)?;
@@ -1751,6 +1751,12 @@ MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\nCon
         assert_eq!(seule.attachments[0].filename.as_deref(), Some("photo.jpg"));
         assert_eq!(seule.attachments[0].data, [0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
         assert!(has_real_attachment(&seule.attachments));
+        // Affichée à sa place dans le corps, comme dans Mail : le corps la cite par le `cid:` enregistré.
+        let cid = seule.attachments[0].content_id.clone().unwrap();
+        assert!(seule
+            .body_html
+            .unwrap()
+            .contains(&format!("src=\"cid:{cid}\"")));
 
         let entre = msg(&format!(
             "{}{}{}",
@@ -1767,6 +1773,12 @@ MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\nCon
         let html = entre.body_html.unwrap();
         assert!(
             html.contains("Bonjour") && html.contains("À bientôt"),
+            "{html}"
+        );
+        // L'image reste entre les deux textes, là où l'expéditeur l'a placée.
+        let at = |needle: &str| html.find(needle).unwrap();
+        assert!(
+            at("Bonjour") < at("cid:") && at("cid:") < at("À bientôt"),
             "{html}"
         );
 
