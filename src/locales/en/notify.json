@@ -14,5 +14,10 @@
     "morning": "Pause notifications until tomorrow morning",
     "forever": "Pause notifications until I turn them back on",
     "settings": "Notification settings…"
-  }
+  },
+  "eventReminder": "Calendar reminder",
+  "eventAt": "At {{time}}",
+  "eventAllDay": "All day, {{date}}",
+  "conversationsBack_one": "A conversation is back",
+  "conversationsBack_other": "{{count}} conversations are back"
 }

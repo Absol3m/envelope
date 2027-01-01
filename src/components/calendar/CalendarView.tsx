@@ -1,10 +1,12 @@
-import { CalendarDays, ChevronLeft, ChevronRight, List, Repeat, Rows3, Square } from "lucide-react";
-import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { CalendarDays, ChevronLeft, ChevronRight, List, Plus, Repeat, Rows3, Square } from "lucide-react";
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import type { EventOccurrence } from "@/lib/api";
 import { summaryOf, useCalendar, weekStart } from "@/lib/calendar";
-import { blocks, inLane, rangeOf, spans, type CalendarView as View } from "@/lib/calendarLayout";
-import { addDays, asDate, dayOf, diffDays, nowIn, type Day } from "@/lib/days";
+import { timeText } from "@/lib/calendarRepeat";
+import { blocks, inLane, moveTo, rangeOf, resizeTo, snap, SNAP, spans, type CalendarView as View } from "@/lib/calendarLayout";
+import { addDays, asDate, dayOf, diffDays, minutesOf, nowIn, wallAt, type Day } from "@/lib/days";
 import { dtf } from "@/lib/format";
 import { t as tr } from "@/lib/i18n";
 import { dragRegion, isEditable } from "@/lib/platform";
@@ -14,6 +16,8 @@ import { Segmented } from "../ui/controls";
 import { btnGhost, IconButton, Spinner } from "../ui/primitives";
 
 const EventPanel = lazy(() => import("./EventPanel").then((m) => ({ default: m.EventPanel })));
+const EventEditor = lazy(() => import("./EventEditor").then((m) => ({ default: m.EventEditor })));
+const ScopeDialog = lazy(() => import("./ScopeDialog").then((m) => ({ default: m.ScopeDialog })));
 
 /** Hauteur d'une heure dans la grille (px). */
 const HOUR = 48;
@@ -21,8 +25,6 @@ const HOUR = 48;
 const MONTH_LINES = 3;
 
 /** Heure murale (`AAAA-MM-JJTHH:MM`) ou date, en `Date` UTC : à formater avec `timeZone: "UTC"`. */
-const wall = (at: string) => new Date(at.length > 10 ? `${at}:00Z` : `${at}T00:00:00Z`);
-export const timeText = (at: string) => dtf({ hour: "numeric", minute: "2-digit", timeZone: "UTC" }).format(wall(at));
 const days = (from: Day, to: Day) => Array.from({ length: diffDays(from, to) }, (_, i) => addDays(from, i));
 
 /** Couleur de l'agenda d'un événement. */
@@ -34,7 +36,7 @@ function Dot({ calendarId, className }: { calendarId: number; className: string 
 
 /** Espace « Agenda » : vue (jour, semaine, mois, liste) et, à droite, l'événement choisi. */
 export function CalendarView() {
-  const { view, selected } = useCalendar(useShallow((s) => ({ view: s.view, selected: s.selected })));
+  const { view, selected, editing, asking } = useCalendar(useShallow((s) => ({ view: s.view, selected: s.selected, editing: !!s.editing, asking: !!s.scopeQuestion })));
   useEffect(() => { void useCalendar.getState().refresh(); }, []);
   useCalendarShortcuts();
   return (
@@ -45,19 +47,25 @@ export function CalendarView() {
           {view === "month" ? <MonthGrid /> : view === "list" ? <AgendaList /> : <TimeGrid />}
         </div>
       </section>
-      {selected && <Suspense fallback={null}><EventPanel /></Suspense>}
+      {editing ? <Suspense fallback={null}><EventEditor /></Suspense> : selected && <Suspense fallback={null}><EventPanel /></Suspense>}
+      {asking && <Suspense fallback={null}><ScopeDialog /></Suspense>}
     </div>
   );
 }
 
-/** T : aujourd'hui ; J/K ou flèches : période suivante ou précédente ; D, W, M, L : vues ; Échap : fermer l'événement. */
+/** T : aujourd'hui ; J/K ou flèches : période suivante ou précédente ; D, W, M, L : vues ; C : nouvel événement ;
+ *  E ou Entrée : modifier ; ⌫ : supprimer ; Échap : fermer l'événement. */
 function useCalendarShortcuts() {
   useModuleKeys("calendar", (e) => {
-    if (isEditable(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
     const s = useCalendar.getState();
+    if (s.scopeQuestion || s.editing) return; // l'éditeur et la question ont leurs propres touches
+    if (isEditable(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
     const views: Record<string, View> = { d: "day", w: "week", m: "month", l: "list" };
     if (e.key === "Escape" && s.selected) { void s.select(null); return; }
-    if (e.key === "t") s.today();
+    if (e.key === "c") s.newEvent();
+    else if ((e.key === "e" || e.key === "Enter") && s.detail && !s.detail.readOnly) void s.editSelected();
+    else if ((e.key === "Backspace" || e.key === "Delete") && s.detail && !s.detail.readOnly) void s.removeSelected();
+    else if (e.key === "t") s.today();
     else if (e.key === "j" || e.key === "ArrowRight" || e.key === "n") s.step(1);
     else if (e.key === "k" || e.key === "ArrowLeft" || e.key === "p") s.step(-1);
     else if (views[e.key]) s.setView(views[e.key]);
@@ -75,9 +83,10 @@ function title(view: View, anchor: Day): string {
 }
 
 function Toolbar() {
-  const { view, anchor, loading, setView, step, today } = useCalendar(useShallow((s) => ({ view: s.view, anchor: s.anchor, loading: s.loading, setView: s.setView, step: s.step, today: s.today })));
+  const { view, anchor, loading, setView, step, today, newEvent } = useCalendar(useShallow((s) => ({ view: s.view, anchor: s.anchor, loading: s.loading, setView: s.setView, step: s.step, today: s.today, newEvent: s.newEvent })));
   return (
     <div {...dragRegion} className="flex h-[46px] shrink-0 items-center gap-2 border-b border-border px-3">
+      <IconButton label={tr("calendar:newEvent")} kbd="C" onClick={() => newEvent()}><Plus size={16} /></IconButton>
       <button onClick={today} className={cn(btnGhost, "h-7 px-2.5 text-[12.5px]")} title={tr("calendar:todayKey")}>{tr("calendar:today")}</button>
       <IconButton label={tr("calendar:previous")} kbd="K" onClick={() => step(-1)}><ChevronLeft size={16} /></IconButton>
       <IconButton label={tr("calendar:next")} kbd="J" onClick={() => step(1)}><ChevronRight size={16} /></IconButton>
@@ -104,14 +113,148 @@ function useNow(tz: string) {
   return now;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Glisser : créer (sur le fond d'un jour), déplacer (un événement), étirer (son bord bas). Le pointeur est suivi sur la
+// fenêtre ; la case sous lui (`data-day`, et `data-grid` pour une colonne horaire) donne le jour et l'heure.
+
+type Drag =
+  | { kind: "create"; day: Day; to: Day; from: number; until: number; grid: boolean }
+  | { kind: "move"; occ: EventOccurrence; start: string; end: string }
+  | { kind: "resize"; occ: EventOccurrence; end: string };
+
+const useDrag = create<{ drag: Drag | null }>(() => ({ drag: null }));
+/** Un glisser vient de finir : le clic qui suit ne choisit pas l'événement. */
+let justDragged = false;
+
+function spot(x: number, y: number): { day: Day; minutes: number | null } | null {
+  const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-day]");
+  if (!el?.dataset.day) return null;
+  if (el.dataset.grid === undefined) return { day: el.dataset.day, minutes: null };
+  return { day: el.dataset.day, minutes: snap(((y - el.getBoundingClientRect().top) / HOUR) * 60) };
+}
+
+/** Suit le pointeur jusqu'au relâchement : `preview` donne l'aperçu (rien tant qu'il n'a pas bougé de quelques
+ *  pixels), `done` l'applique. */
+function follow(e: ReactPointerEvent, preview: (at: { day: Day; minutes: number | null }) => Drag | null, done: (drag: Drag) => void) {
+  if (e.button !== 0) return;
+  const [x0, y0] = [e.clientX, e.clientY];
+  let moved = false;
+  const onMove = (ev: PointerEvent) => {
+    if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
+    moved = true;
+    const at = spot(ev.clientX, ev.clientY);
+    if (!at) return;
+    // Rendu seulement quand la case aimantée change (pas à chaque mouvement du pointeur).
+    const next = preview(at), cur = useDrag.getState().drag;
+    const key = (d: Drag | null) => d && JSON.stringify({ ...d, occ: undefined });
+    if (key(next) !== key(cur)) useDrag.setState({ drag: next });
+  };
+  const stop = (apply: boolean) => () => {
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", cancel);
+    const drag = useDrag.getState().drag;
+    useDrag.setState({ drag: null });
+    if (!moved) return;
+    justDragged = true;
+    setTimeout(() => { justDragged = false; }, 0);
+    if (apply && drag) done(drag);
+  };
+  const up = stop(true);
+  const cancel = stop(false);
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", cancel);
+}
+
+/** Période d'un glisser de création : heures du jour de départ, ou journées entières. */
+function createdRange(d: Extract<Drag, { kind: "create" }>): { start: string; end: string; allDay: boolean } {
+  if (d.grid) {
+    const [a, b] = [Math.min(d.from, d.until), Math.max(d.from, d.until)];
+    return { start: wallAt(d.day, a), end: wallAt(d.day, b > a ? b : a + 2 * SNAP), allDay: false };
+  }
+  const [first, last] = d.to < d.day ? [d.to, d.day] : [d.day, d.to];
+  return { start: first, end: addDays(last, 1), allDay: true };
+}
+
+/** Sur le fond d'un jour (`minutes` : dans la grille horaire) : glisser pour créer ; double-clic : une heure, ou la
+ *  journée. */
+function startCreate(e: ReactPointerEvent, day: Day, grid: boolean) {
+  if (e.target !== e.currentTarget) return;
+  const from = spot(e.clientX, e.clientY)?.minutes ?? 0;
+  follow(
+    e,
+    (at) => ({ kind: "create", day, to: at.day, from, until: at.minutes ?? from, grid }),
+    (d) => d.kind === "create" && useCalendar.getState().newEvent(createdRange(d)),
+  );
+}
+
+function createAt(e: React.MouseEvent, day: Day, grid: boolean) {
+  if (e.target !== e.currentTarget) return;
+  const minutes = grid ? Math.floor((spot(e.clientX, e.clientY)?.minutes ?? 540) / 30) * 30 : null;
+  useCalendar.getState().newEvent(minutes === null ? { start: day, end: addDays(day, 1), allDay: true } : { start: wallAt(day, minutes), end: wallAt(day, minutes + 60), allDay: false });
+}
+
+/** Se glisse : enregistré, dans un agenda modifiable, et pas une invitation reçue (l'organisateur fixe les heures). */
+const writable = (occ: EventOccurrence) => occ.eventId >= 0 && !occ.invited && !useCalendar.getState().calendars.find((c) => c.id === occ.calendarId)?.readOnly;
+
+function startMove(e: ReactPointerEvent, occ: EventOccurrence) {
+  const origin = spot(e.clientX, e.clientY);
+  if (!origin || !writable(occ)) return;
+  // Écart entre le pointeur et le début de l'occurrence (commencée la veille : depuis minuit).
+  const grab = origin.minutes === null ? 0 : origin.minutes - (dayOf(occ.start) === origin.day ? minutesOf(occ.start) : 0);
+  follow(
+    e,
+    (at) => ({ kind: "move", occ, ...moveTo(occ, origin.day, at.day, occ.allDay ? null : at.minutes, grab) }),
+    (d) => d.kind === "move" && void useCalendar.getState().moveOccurrence(occ, d.start, d.end),
+  );
+}
+
+function startResize(e: ReactPointerEvent, occ: EventOccurrence) {
+  e.stopPropagation();
+  if (!writable(occ)) return;
+  follow(
+    e,
+    (at) => (at.minutes === null ? null : { kind: "resize", occ, end: resizeTo(occ, at.day, at.minutes) }),
+    (d) => d.kind === "resize" && void useCalendar.getState().moveOccurrence(occ, occ.start, d.end),
+  );
+}
+
+/** Occurrences à montrer : celles de la période, avec l'aperçu du glisser en cours et l'événement en cours d'édition
+ *  (nouveau : à sa place ; existant : à ses nouvelles heures). */
+function useShown(): EventOccurrence[] {
+  const occurrences = useCalendar((s) => s.occurrences);
+  const editing = useCalendar((s) => s.editing);
+  const drag = useDrag((s) => s.drag);
+  return useMemo(() => {
+    let out = occurrences;
+    if (editing) {
+      const { occ, draft } = editing;
+      const at = { start: draft.start, end: draft.end, allDay: draft.allDay, calendarId: draft.calendarId, summary: draft.summary || tr("calendar:newEvent") };
+      out = occ ? out.map((o) => (o.eventId === occ.eventId && o.rid === occ.rid && o.start === occ.start ? { ...o, ...at } : o)) : [...out, { ...ghost(), ...at }];
+    }
+    if (!drag) return out;
+    if (drag.kind === "create") return [...out, { ...ghost(), ...createdRange(drag) }];
+    return out.map((o) => (o === drag.occ ? { ...o, start: drag.kind === "move" ? drag.start : o.start, end: drag.end } : o));
+  }, [occurrences, editing, drag]);
+}
+
+/** Événement pas encore enregistré (identifiant négatif : ni choisi, ni glissé). */
+const ghost = (): EventOccurrence => ({
+  eventId: -1, calendarId: useCalendar.getState().calendars.find((c) => c.visible && !c.readOnly)?.id ?? 1, comp: 0, summary: tr("calendar:newEvent"),
+  location: null, start: "", end: "", allDay: false, recurring: false, cancelled: false, rid: null, invited: false,
+});
+
 function EventButton({ occ, className, style, children }: { occ: EventOccurrence; className?: string; style?: CSSProperties; children: React.ReactNode }) {
-  const active = useCalendar((s) => s.selected?.eventId === occ.eventId && s.selected.start === occ.start);
+  const active = useCalendar((s) => s.selected?.eventId === occ.eventId && s.selected.rid === occ.rid && s.selected.start === occ.start);
   const color = useColor(occ.calendarId);
+  const dragging = useDrag((s) => s.drag !== null && (s.drag.kind === "create" ? occ.eventId < 0 : s.drag.occ === occ || (s.drag.occ.eventId === occ.eventId && s.drag.occ.rid === occ.rid)));
   return (
     <button
-      onClick={(e) => { e.stopPropagation(); void useCalendar.getState().select(occ); }}
+      onPointerDown={(e) => startMove(e, occ)}
+      onClick={(e) => { e.stopPropagation(); if (!justDragged && occ.eventId >= 0) void useCalendar.getState().select(occ); }}
       title={summaryOf(occ)}
-      className={cn("press overflow-hidden rounded-md text-left text-[11.5px] leading-tight outline-none focus-visible:ring-2 focus-visible:ring-accent", occ.cancelled && "line-through opacity-60", active && "ring-2 ring-accent", className)}
+      className={cn("press overflow-hidden rounded-md text-left text-[11.5px] leading-tight outline-none focus-visible:ring-2 focus-visible:ring-accent", occ.cancelled && "line-through opacity-60", active && "ring-2 ring-accent", dragging && "z-[2] opacity-80 shadow-pop", className)}
       style={{ background: `color-mix(in srgb, ${color} 20%, var(--bg))`, borderLeft: `3px solid ${color}`, color: "var(--fg)", ...style }}
     >
       {children}
@@ -122,11 +265,13 @@ function EventButton({ occ, className, style, children }: { occ: EventOccurrence
 /** Bandeau des journées entières (et des événements de 24 h ou plus) au-dessus de la grille horaire. */
 function AllDayLane({ occurrences, from, count }: { occurrences: EventOccurrence[]; from: Day; count: number }) {
   const lane = useMemo(() => spans(occurrences.filter(inLane), from, count), [occurrences, from, count]);
-  if (lane.length === 0) return null;
-  const rows = Math.max(...lane.map((s) => s.row)) + 1;
+  const rows = Math.max(0, ...lane.map((s) => s.row)) + 1;
   return (
     <div className="grid shrink-0 gap-y-0.5 border-b border-border py-1" style={{ gridTemplateColumns: `56px repeat(${count}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, 20px)` }}>
       <div className="row-span-full self-center pr-2 text-right text-[10.5px] text-faint" style={{ gridRow: `1 / span ${rows}` }}>{tr("calendar:allDay")}</div>
+      {days(from, addDays(from, count)).map((d, i) => (
+        <div key={d} data-day={d} className="-my-1" style={{ gridColumn: i + 2, gridRow: "1 / -1" }} onPointerDown={(e) => startCreate(e, d, false)} onDoubleClick={(e) => createAt(e, d, false)} />
+      ))}
       {lane.map((s) => (
         <EventButton key={`${s.occ.eventId}-${s.occ.start}`} occ={s.occ} className={cn("mx-0.5 truncate px-1.5 py-[3px]", s.before && "rounded-l-none", s.after && "rounded-r-none")} style={{ gridColumn: `${s.col + 2} / span ${s.len}`, gridRow: s.row + 1 }}>
           {summaryOf(s.occ)}
@@ -138,7 +283,8 @@ function AllDayLane({ occurrences, from, count }: { occurrences: EventOccurrence
 
 /** Vues « Jour » et « Semaine » : bandeau des journées entières, grille horaire. */
 function TimeGrid() {
-  const { view, anchor, occurrences, tz, goTo } = useCalendar(useShallow((s) => ({ view: s.view, anchor: s.anchor, occurrences: s.occurrences, tz: s.tz, goTo: s.goTo })));
+  const { view, anchor, tz, goTo } = useCalendar(useShallow((s) => ({ view: s.view, anchor: s.anchor, tz: s.tz, goTo: s.goTo })));
+  const occurrences = useShown();
   const { from, to } = rangeOf(view, anchor, weekStart());
   const list = days(from, to);
   const columns = useMemo(() => list.map((d) => blocks(occurrences, d)), [occurrences, from, to]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -174,7 +320,9 @@ function TimeGrid() {
             ))}
           </div>
           {list.map((d, i) => (
-            <div key={d} className="relative border-l border-border" style={{ backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent ${HOUR - 1}px, var(--border) ${HOUR - 1}px, var(--border) ${HOUR}px)` }}>
+            <div
+              key={d} data-day={d} data-grid="" onPointerDown={(e) => startCreate(e, d, true)} onDoubleClick={(e) => createAt(e, d, true)}
+              className="relative border-l border-border" style={{ backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent ${HOUR - 1}px, var(--border) ${HOUR - 1}px, var(--border) ${HOUR}px)` }}>
               {columns[i].map((b) => (
                 <EventButton
                   key={`${b.occ.eventId}-${b.occ.start}`} occ={b.occ} className={cn("absolute px-1.5", b.bottom - b.top >= 40 ? "py-1" : "py-0 leading-[16px]")}
@@ -183,6 +331,7 @@ function TimeGrid() {
                   <span className="block truncate font-medium">{summaryOf(b.occ)}{b.bottom - b.top < 45 && <span className="font-normal opacity-75">{`, ${timeText(b.occ.start)}`}</span>}</span>
                   {b.bottom - b.top >= 45 && <span className="block truncate opacity-75">{timeText(b.occ.start)}{b.occ.location ? ` · ${b.occ.location}` : ""}</span>}
                   {b.occ.recurring && b.bottom - b.top >= 30 && <Repeat size={10} className="absolute right-1 top-1 opacity-60" aria-hidden />}
+                  {!b.occ.allDay && !b.occ.invited && dayOf(b.occ.end) === d && <span onPointerDown={(e) => startResize(e, b.occ)} className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize" aria-hidden />}
                 </EventButton>
               ))}
               {d === now.day && (
@@ -200,7 +349,8 @@ function TimeGrid() {
 
 /** Vue « Mois » : six semaines ; dans chaque case, quelques événements puis « +n ». */
 function MonthGrid() {
-  const { anchor, occurrences, tz, goTo } = useCalendar(useShallow((s) => ({ anchor: s.anchor, occurrences: s.occurrences, tz: s.tz, goTo: s.goTo })));
+  const { anchor, tz, goTo } = useCalendar(useShallow((s) => ({ anchor: s.anchor, tz: s.tz, goTo: s.goTo })));
+  const occurrences = useShown();
   const { from } = rangeOf("month", anchor, weekStart());
   const now = useNow(tz);
   const month = anchor.slice(0, 7);
@@ -222,7 +372,7 @@ function MonthGrid() {
             <div key={start} className="relative grid min-h-0 grid-cols-7 border-b border-border" style={{ gridTemplateRows: `24px repeat(${MONTH_LINES}, 20px) 18px` }}>
               {days(start, addDays(start, 7)).map((d, col) => (
                 <Fragment key={d}>
-                <div className={cn("border-l border-border first:border-l-0", d.slice(0, 7) !== month && "bg-hover/40")} style={{ gridColumn: col + 1, gridRow: "1 / -1" }} onDoubleClick={() => goTo(d, "day")} />
+                <div data-day={d} className={cn("border-l border-border first:border-l-0", d.slice(0, 7) !== month && "bg-hover/40")} style={{ gridColumn: col + 1, gridRow: "1 / -1" }} onPointerDown={(e) => startCreate(e, d, false)} onDoubleClick={(e) => createAt(e, d, false)} />
                 <button onClick={() => goTo(d, "day")} className={cn("press z-[1] m-1 justify-self-end rounded-full px-1.5 text-[12px] tnum", d === now.day ? "bg-accent font-semibold text-accent-fg" : d.slice(0, 7) !== month ? "text-faint" : "text-fg hover:bg-hover")} style={{ gridColumn: col + 1, gridRow: 1 }}>
                   {+d.slice(8) === 1 ? dtf({ day: "numeric", month: "short", timeZone: "UTC" }).format(asDate(d)) : +d.slice(8)}
                 </button>

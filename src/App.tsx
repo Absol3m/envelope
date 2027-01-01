@@ -11,7 +11,8 @@ import { useShortcuts } from "@/hooks/useShortcuts";
 import { isTauri } from "@/lib/api";
 import { useAutoLock } from "@/lib/autolock";
 import { useComposer } from "@/lib/composer";
-import { notifyNewMail, type SyncedPayload } from "@/lib/notify";
+import { notifyAlarm, notifyNewMail, type SyncedPayload } from "@/lib/notify";
+import type { AlarmNotice } from "@/lib/bindings/AlarmNotice";
 import { startUpdateChecks } from "@/lib/update";
 import { useMail } from "@/lib/store";
 import { dragRegion } from "@/lib/platform";
@@ -79,7 +80,14 @@ export default function App() {
         if (isLocked()) return;
         const { toast, reload } = useMail.getState();
         void reload({ silent: true });
-        toast({ message: e.payload > 1 ? `${e.payload} conversations reviennent` : "Une conversation revient" });
+        toast({ message: tr("notify:conversationsBack", { count: e.payload }) });
+      }));
+      unlisten.push(listen<AlarmNotice>("calendar:alarm", (e) => {
+        const { notify, toast } = useMail.getState();
+        void notifyAlarm(e.payload, notify, (message) => toast({ message, duration: 10000 }));
+      }));
+      unlisten.push(listen<number>("calendar:unsent", (e) => {
+        useMail.getState().toast({ message: tr("calendar:unsent", { count: e.payload }), tone: "error", duration: 8000 });
       }));
       unlisten.push(listen<{ subject: string; error: string }>("sent-copy:failed", (e) => {
         useMail.getState().toast({ message: tr("composer:sentNoCopy", { subject: noSubject(e.payload.subject), error: describeStored(e.payload.error) }), tone: "error", duration: 8000 });

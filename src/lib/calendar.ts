@@ -1,6 +1,9 @@
 import { create } from "zustand";
-import type { Calendar, EventDetail, EventOccurrence } from "./api";
-import { addDays, addMonths, firstDayOfWeek, nowIn, systemTimeZone, type Day } from "./days";
+import type { Calendar, EditScope, EventDetail, EventDraft, EventOccurrence, InviteReply, InviteTexts, Person } from "./api";
+import { whenText } from "./calendarRepeat";
+import { replyMail, replySent } from "./inviteReply";
+import { sameAddr } from "./utils";
+import { addDays, addMonths, calendarTz, dayOf, firstDayOfWeek, nowIn, systemTimeZone, wallAt, type Day } from "./days";
 import { locale, t as tr } from "./i18n";
 import { pref } from "./pref";
 import { useMail } from "./store";
@@ -20,6 +23,51 @@ const toast = (message: string) => useMail.getState().toast({ message });
 export const calendarName = (c: Calendar) => c.name ?? tr("calendar:defaultCalendar");
 export const summaryOf = (o: { summary: string }) => o.summary || tr("calendar:noTitle");
 export const weekStart = () => firstDayOfWeek(locale());
+
+/** Éditeur ouvert : le brouillon, et l'occurrence modifiée (`null` : nouvel événement). */
+export interface Editing {
+  occ: EventOccurrence | null;
+  draft: EventDraft;
+  /** Brouillon d'origine : la question de portée ne propose « cette occurrence » que si la répétition n'a pas changé. */
+  initial: EventDraft;
+}
+
+/** Question de portée en attente (occurrence d'une série). */
+export interface ScopeQuestion {
+  kind: "edit" | "delete";
+  options: EditScope[];
+  resolve(scope: EditScope | null): void;
+}
+
+/** Brouillon d'une occurrence existante (heures de l'occurrence, dans le fuseau d'affichage). Participants : seulement
+ *  pour un événement qu'on organise (ceux d'une invitation reçue restent ceux de l'organisateur). */
+export const draftOf = (occ: EventOccurrence, d: EventDetail): EventDraft => ({
+  calendarId: occ.calendarId, summary: d.summary, location: d.location, description: d.description, url: d.url,
+  allDay: occ.allDay, start: occ.start, end: occ.end, timezone: d.timezone, repeat: d.repeat, alarms: d.alarms, busy: d.busy,
+  organizer: d.own ? d.organizer : null, attendees: d.own ? d.attendees.map(({ email, name }) => ({ email, name })) : [],
+});
+
+/** Nos adresses (comptes et alias) : l'organisateur d'un événement qu'on organise en est une. */
+export function myAddresses(): (Person & { accountId: string })[] {
+  return useMail.getState().accounts.flatMap((a) => [
+    { email: a.email, name: a.displayName, accountId: a.id },
+    ...a.identities.map((i) => ({ email: i.email, name: i.name || a.displayName, accountId: a.id })),
+  ]);
+}
+
+/** Textes des messages aux participants (invitation ou mise à jour, annulation), dans la langue de l'interface ;
+ *  l'iCalendar joint porte les heures exactes, le texte les donne dans le fuseau d'affichage. */
+export function inviteTexts(d: Pick<EventDraft, "summary" | "start" | "end" | "allDay" | "location">, tz: string): InviteTexts {
+  const summary = d.summary || tr("calendar:noTitle");
+  const when = d.allDay ? whenText(d) : `${whenText(d)} (${tz})`;
+  const body = (key: string) => [tr(key, { summary }), "", when, d.location].filter((l) => l !== null && l !== undefined).join("\n");
+  return {
+    request: { subject: tr("calendar:mail.requestSubject", { summary }), body: body("calendar:mail.requestBody") },
+    cancel: { subject: tr("calendar:mail.cancelSubject", { summary }), body: body("calendar:mail.cancelBody") },
+  };
+}
+
+const sameRepeat = (a: EventDraft, b: EventDraft) => JSON.stringify(a.repeat) === JSON.stringify(b.repeat);
 
 interface CalendarState {
   calendars: Calendar[];
@@ -46,7 +94,24 @@ interface CalendarState {
   deleteCalendar(id: number): Promise<void>;
   importIcs(calendarId: number): Promise<void>;
   exportIcs(c: Calendar): Promise<void>;
-  deleteEvent(id: number): Promise<void>;
+  editing: Editing | null;
+  scopeQuestion: ScopeQuestion | null;
+  /** Nouvel événement (par défaut : la prochaine heure pleine du jour montré). */
+  newEvent(at?: { start: string; end: string; allDay: boolean }): void;
+  /** Ouvre l'éditeur sur l'événement choisi. */
+  editSelected(): Promise<void>;
+  setDraft(patch: Partial<EventDraft>): void;
+  cancelEdit(): void;
+  saveEdit(): Promise<void>;
+  /** Glisser ou étirer une occurrence : nouvelles heures (même nature, journée entière ou non). */
+  moveOccurrence(occ: EventOccurrence, start: string, end: string): Promise<void>;
+  /** Supprime l'événement choisi (une occurrence, la suite ou toute la série si c'en est une). */
+  removeSelected(): Promise<void>;
+  answerScope(scope: EditScope | null): void;
+  /** Réponse à l'invitation choisie (envoyée à l'organisateur). */
+  respond(reply: InviteReply): Promise<void>;
+  /** Montre l'événement `eventId` (une invitation ouverte depuis le courrier) : son jour, et son détail. */
+  reveal(eventId: number, day: Day): Promise<void>;
 }
 
 const savedView = pref.get<CalendarView>("calendar.view", "week");
@@ -71,9 +136,18 @@ export const useCalendar = create<CalendarState>((set, get) => {
   /** Écriture : erreur affichée, puis agendas et période relus. */
   const mutate = writer(() => get().refresh());
   const deselect = () => set({ selected: null, detail: null });
-  const tz = pref.get("calendar.tz", "") || systemTimeZone();
+  /** Portée d'une modification : sans question hors série. */
+  const askScope = (occ: EventOccurrence | null, kind: ScopeQuestion["kind"], options: EditScope[] = ["this", "following", "all"]) =>
+    !occ?.rid ? Promise.resolve<EditScope>("all") : new Promise<EditScope | null>((resolve) => set({ scopeQuestion: { kind, options, resolve } }));
+  /** Après une écriture : l'occurrence qui commence à `start` dans l'événement `id`, choisie à nouveau. */
+  const reselect = (id: number, start: string) => {
+    const occ = get().occurrences.find((o) => o.eventId === id && o.start === start);
+    if (occ) void get().select(occ);
+    else deselect();
+  };
+  const tz = calendarTz();
   return {
-    calendars: [], view: VIEWS.includes(savedView) ? savedView : "week", anchor: nowIn(tz).day, tz, occurrences: [], loading: true, selected: null, detail: null,
+    calendars: [], view: VIEWS.includes(savedView) ? savedView : "week", anchor: nowIn(tz).day, tz, occurrences: [], loading: true, selected: null, detail: null, editing: null, scopeQuestion: null,
     async refresh() {
       await Promise.all([reloadCalendars().catch(fail("calendar:loadFailed")), reloadEvents()]);
     },
@@ -107,7 +181,7 @@ export const useCalendar = create<CalendarState>((set, get) => {
     },
     async toggleVisible(id) {
       const c = get().calendars.find((x) => x.id === id);
-      if (c) await mutate(() => backend().updateCalendar(id, null, null, !c.visible), "calendar:saveFailed");
+      if (c) await mutate(() => backend().updateCalendar(id, { name: null, color: null, visible: !c.visible }), "calendar:saveFailed");
     },
     async createCalendar(name) {
       const used = new Set(get().calendars.map((c) => c.color));
@@ -115,7 +189,7 @@ export const useCalendar = create<CalendarState>((set, get) => {
       await mutate(() => backend().createCalendar(name, color), "calendar:saveFailed");
     },
     async updateCalendar(id, { name, color }) {
-      await mutate(() => backend().updateCalendar(id, name ?? null, color ?? null, null), "calendar:saveFailed");
+      await mutate(() => backend().updateCalendar(id, { name: name ?? null, color: color ?? null, visible: null }), "calendar:saveFailed");
     },
     async deleteCalendar(id) {
       if (get().selected?.calendarId === id) deselect();
@@ -133,9 +207,98 @@ export const useCalendar = create<CalendarState>((set, get) => {
         fail("calendar:exportFailed")(e);
       }
     },
-    async deleteEvent(id) {
+    newEvent(at) {
+      const { anchor, tz, calendars } = get();
+      const now = nowIn(tz);
+      const day = at ? dayOf(at.start) : anchor;
+      const hour = day === now.day ? Math.min(23, Math.floor(now.minutes / 60) + 1) : 9;
+      const calendarId = calendars.find((c) => c.visible && !c.readOnly)?.id ?? calendars.find((c) => !c.readOnly)?.id ?? 1;
+      const draft: EventDraft = {
+        calendarId, summary: "", location: null, description: null, url: null, allDay: at?.allDay ?? false,
+        start: at?.start ?? wallAt(day, hour * 60), end: at?.end ?? wallAt(day, hour * 60 + 60),
+        timezone: at?.allDay ? null : tz, repeat: null, alarms: [], busy: !(at?.allDay ?? false), organizer: null, attendees: [],
+      };
+      set({ selected: null, detail: null, editing: { occ: null, draft, initial: draft } });
+    },
+    async editSelected() {
+      const { selected, detail } = get();
+      if (!selected || !detail || detail.readOnly) return;
+      const draft = draftOf(selected, detail);
+      set({ editing: { occ: selected, draft, initial: draft } });
+    },
+    setDraft(patch) {
+      const e = get().editing;
+      if (e) set({ editing: { ...e, draft: { ...e.draft, ...patch } } });
+    },
+    cancelEdit() { set({ editing: null }); },
+    async saveEdit() {
+      const e = get().editing;
+      if (!e) return;
+      const { occ, initial } = e;
+      // Des participants : on les invite depuis notre première adresse, sauf choix dans l'éditeur.
+      const draft = e.draft.attendees.length > 0 && !e.draft.organizer ? { ...e.draft, organizer: myAddresses()[0] ?? null } : e.draft;
+      const scope = await askScope(occ, "edit", sameRepeat(draft, initial) ? undefined : ["following", "all"]);
+      if (!scope) return;
+      const tz = get().tz;
+      const texts = inviteTexts(draft, tz);
+      const id = await mutate(() => (occ ? backend().updateEvent(occ.eventId, occ.rid, scope, draft, tz, texts) : backend().createEvent(draft, tz, texts)), "calendar:saveFailed");
+      if (id === undefined) return;
+      set({ editing: null });
+      reselect(id, draft.start);
+    },
+    async moveOccurrence(occ, start, end) {
+      if (occ.invited || (start === occ.start && end === occ.end)) return;
+      let detail: EventDetail;
+      try {
+        detail = await backend().eventDetail(occ.eventId, occ.comp);
+      } catch (e) {
+        fail("calendar:loadFailed")(e);
+        return;
+      }
+      if (detail.readOnly) return;
+      const scope = await askScope(occ, "edit");
+      if (!scope) return;
+      // Tout de suite à sa nouvelle place ; la relecture suit.
+      set({ occurrences: get().occurrences.map((o) => (o === occ ? { ...o, start, end } : o)) });
+      const draft = { ...draftOf(occ, detail), start, end };
+      const tz = get().tz;
+      const id = await mutate(() => backend().updateEvent(occ.eventId, occ.rid, scope, draft, tz, inviteTexts(draft, tz)), "calendar:saveFailed");
+      if (id !== undefined && get().selected?.eventId === occ.eventId) reselect(id, start);
+    },
+    async removeSelected() {
+      const occ = get().selected;
+      if (!occ || get().detail?.readOnly) return;
+      let scope: EditScope | null;
+      if (occ.rid) scope = await askScope(occ, "delete");
+      else scope = (await useMail.getState().backend.confirm(tr("calendar:confirmDelete", { name: summaryOf(occ) }), tr("calendar:delete"))) ? "all" : null;
+      if (!scope) return;
+      const detail = get().detail;
       deselect();
-      await mutate(() => backend().deleteEvents([id]), "calendar:deleteFailed");
+      const texts = inviteTexts({ ...occ, summary: detail?.summary ?? occ.summary, location: detail?.location ?? occ.location }, get().tz);
+      await mutate(() => backend().deleteEvent(occ.eventId, occ.rid, scope, texts), "calendar:deleteFailed");
+    },
+    answerScope(scope) {
+      get().scopeQuestion?.resolve(scope);
+      set({ scopeQuestion: null });
+    },
+    async reveal(eventId, day) {
+      set({ anchor: day, editing: null });
+      await reloadEvents();
+      const occ = get().occurrences.find((o) => o.eventId === eventId);
+      if (occ) await get().select(occ);
+    },
+    async respond(reply) {
+      const { selected, detail } = get();
+      if (!selected || !detail?.me) return;
+      const summary = summaryOf(detail);
+      const me = myAddresses().find((a) => sameAddr(a.email, detail.me!));
+      const text = replyMail(reply, summary, me?.name || detail.me);
+      const done = await mutate(async () => { await backend().respondToEvent(selected.eventId, reply, text); return true; }, "calendar:replyFailed");
+      if (!done) return;
+      // Refusée : l'invitation quitte l'agenda ; sinon notre réponse s'affiche.
+      if (reply === "declined") deselect();
+      else reselect(selected.eventId, selected.start);
+      toast(replySent(reply, detail.organizer));
     },
   };
 });

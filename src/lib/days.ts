@@ -2,6 +2,8 @@
  *  déjà converties dans le fuseau d'affichage : ici, aucun fuseau, seulement un calendrier (calculs en UTC pour
  *  échapper aux changements d'heure de la machine). */
 
+import { pref } from "./pref";
+
 export type Day = string;
 
 const DAY_MS = 86_400_000;
@@ -30,6 +32,15 @@ export function addMonths(d: Day, n: number): Day {
 export const dayOf = (at: string): Day => at.slice(0, 10);
 /** Minutes depuis minuit d'une heure murale (0 pour une date seule). */
 export const minutesOf = (at: string) => (at.length > 10 ? +at.slice(11, 13) * 60 + +at.slice(14, 16) : 0);
+const pad = (n: number) => String(n).padStart(2, "0");
+/** Heure murale `AAAA-MM-JJTHH:MM` d'un jour et de minutes depuis minuit (au-delà : jours suivants, en deçà : précédents). */
+export function wallAt(day: Day, minutes: number): string {
+  const m = ((minutes % 1440) + 1440) % 1440;
+  return `${addDays(day, Math.floor(minutes / 1440))}T${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+}
+/** Minutes de `a` à `b` (heures murales ou dates). */
+export const wallDiff = (a: string, b: string) => diffDays(dayOf(a), dayOf(b)) * 1440 + minutesOf(b) - minutesOf(a);
+export const addMinutes = (at: string, n: number) => wallAt(dayOf(at), minutesOf(at) + n);
 
 /** Date et heure murale courantes dans ce fuseau. */
 export function nowIn(tz: string, now = new Date()): { day: Day; minutes: number } {
@@ -43,6 +54,16 @@ export function nowIn(tz: string, now = new Date()): { day: Day; minutes: number
 
 /** Fuseau de la machine (nom IANA). */
 export const systemTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+let zones: string[] | undefined;
+/** Fuseaux connus du moteur JavaScript (noms IANA), lus une fois. */
+export function timeZones(): string[] {
+  if (!zones) {
+    try { zones = Intl.supportedValuesOf("timeZone"); } catch { zones = [systemTimeZone()]; }
+  }
+  return zones;
+}
+/** Fuseau d'affichage de l'agenda : celui de la machine, sauf choix contraire (réglage `calendar.tz`). */
+export const calendarTz = () => pref.get("calendar.tz", "") || systemTimeZone();
 
 /** Premier jour de la semaine de la langue (0 = dimanche, 1 = lundi…) ; lundi si le navigateur ne le dit pas. */
 export function firstDayOfWeek(locale: string): number {

@@ -63,7 +63,7 @@ pub enum Reply {
 }
 
 impl Reply {
-    fn status(self) -> ICalendarParticipationStatus {
+    pub(crate) fn status(self) -> ICalendarParticipationStatus {
         match self {
             Reply::Accepted => ICalendarParticipationStatus::Accepted,
             Reply::Tentative => ICalendarParticipationStatus::Tentative,
@@ -83,7 +83,7 @@ pub struct When {
     pub floating: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct Person {
@@ -126,6 +126,10 @@ pub struct Invite {
     pub me: Option<String>,
     /// Réponse déjà envoyée depuis Envelope à cette version de l'invitation.
     pub replied: Option<Reply>,
+    /// Événement de l'agenda qui la porte (une invitation reçue y est ajoutée d'elle-même).
+    pub event_id: Option<i64>,
+    /// Événements « occupé » de l'agenda qui chevauchent sa première occurrence, en heure murale du fuseau demandé.
+    pub conflicts: Vec<crate::calendar::EventOccurrence>,
 }
 
 /// Invitation lue, avec ce qu'il faut pour répondre.
@@ -155,7 +159,7 @@ fn param_text<'a>(entry: &'a ICalendarEntry, name: &ICalendarParameterName) -> O
 }
 
 /// Adresse d'un `ORGANIZER` / `ATTENDEE` (`mailto:` retiré), en minuscules ; rien si ce n'est pas une adresse.
-fn address(entry: &ICalendarEntry) -> Option<String> {
+pub(crate) fn address(entry: &ICalendarEntry) -> Option<String> {
     entry
         .calendar_address()
         .map(str::trim)
@@ -253,11 +257,7 @@ fn parse(ics: &str) -> Option<Parsed> {
     attendees.truncate(MAX_ATTENDEES);
     let cancelled =
         method == InviteMethod::Cancel || matches!(comp.status(), Some(ICalendarStatus::Cancelled));
-    let sequence = comp
-        .property(&ICalendarProperty::Sequence)
-        .and_then(|e| e.values.first())
-        .and_then(ICalendarValue::as_integer)
-        .unwrap_or(0);
+    let sequence = crate::calendar::ics::sequence(comp);
     let recurrence_id = comp
         .property(&ICalendarProperty::RecurrenceId)
         .and_then(|e| e.values.first())
@@ -278,6 +278,8 @@ fn parse(ics: &str) -> Option<Parsed> {
         attendee_count,
         me: None,
         replied: None,
+        event_id: None,
+        conflicts: vec![],
     };
     Some(Parsed {
         uid: comp.uid()?.to_string(),
@@ -287,6 +289,16 @@ fn parse(ics: &str) -> Option<Parsed> {
         recurrence_id,
         sequence,
     })
+}
+
+impl Parsed {
+    /// L'événement à ranger dans l'agenda (sans `METHOD`, avec ses fuseaux).
+    fn object(&self) -> Option<ICalendar> {
+        crate::calendar::ics::split(&self.calendar)
+            .into_iter()
+            .next()
+            .map(|(_, cal)| cal)
+    }
 }
 
 /// Notre adresse parmi les participants : celle du compte, sinon celle d'un alias.
@@ -299,7 +311,13 @@ fn my_address(account: &Account, attendees: &[Attendee]) -> Option<String> {
 
 /// Réponse (`METHOD:REPLY`, RFC 5546 § 3.2.3) : l'événement réduit à ce qui l'identifie (UID, RECURRENCE-ID,
 /// SEQUENCE, dates, organisateur), notre seule ligne `ATTENDEE` avec la participation choisie, et les fuseaux utilisés.
-fn reply_ics(parsed: &Parsed, me: &str, reply: Reply, now: DateTime<chrono::Utc>) -> String {
+pub(crate) fn reply_ics(
+    calendar: &ICalendar,
+    event: usize,
+    me: &str,
+    reply: Reply,
+    now: DateTime<chrono::Utc>,
+) -> String {
     use ICalendarProperty as P;
     const KEPT: &[ICalendarProperty] = &[
         P::Uid,
@@ -311,7 +329,7 @@ fn reply_ics(parsed: &Parsed, me: &str, reply: Reply, now: DateTime<chrono::Utc>
         P::Summary,
         P::Organizer,
     ];
-    let source = &parsed.calendar.components[parsed.event];
+    let source = &calendar.components[event];
     let mut event = ICalendarComponent::new(ICalendarComponentType::VEvent);
     event.entries = source
         .entries
@@ -333,14 +351,14 @@ fn reply_ics(parsed: &Parsed, me: &str, reply: Reply, now: DateTime<chrono::Utc>
     event.add_property_with_params(P::Attendee, params, format!("mailto:{me}"));
 
     let mut root = ICalendarComponent::new(ICalendarComponentType::VCalendar);
-    root.add_property(P::Prodid, "-//Envelope//Envelope//EN");
+    root.add_property(P::Prodid, crate::calendar::ics::PRODID);
     root.add_property(P::Version, "2.0");
     root.add_property(P::Method, ICalendarMethod::Reply);
     let mut out = ICalendar {
         components: vec![root, event],
     };
     out.components[0].component_ids = vec![1];
-    out.copy_timezones(&parsed.calendar);
+    out.copy_timezones(calendar);
     out.to_string()
 }
 
@@ -407,19 +425,76 @@ async fn replied(pool: &SqlitePool, account_id: &str, p: &Parsed) -> Result<Opti
     .await?)
 }
 
-/// L'invitation jointe au message, vue du compte qui l'a reçue ; rien si le message n'en a pas.
-pub async fn for_message(state: &AppState, message_id: i64) -> Result<Option<Invite>> {
+/// L'invitation jointe au message, vue du compte qui l'a reçue ; rien si le message n'en a pas. Elle est aussi
+/// reportée dans l'agenda (voir `file`) ; `tz` : fuseau d'affichage des conflits.
+pub async fn for_message(state: &AppState, message_id: i64, tz: &str) -> Result<Option<Invite>> {
     let Some((_, parsed)) = read(state, message_id).await? else {
         return Ok(None);
     };
     let account = account_of(&state.db, message_id).await?;
     let replied = replied(&state.db, &account.id, &parsed).await?;
     let me = my_address(&account, &parsed.invite.attendees);
+    let event_id = file(&state.db, message_id, &account, &parsed, me.is_some()).await?;
+    let conflicts = match (&parsed.invite.start, &parsed.invite.end) {
+        (Some(start), Some(end))
+            if parsed.invite.method == InviteMethod::Request && !parsed.invite.all_day =>
+        {
+            crate::calendar::busy_during(&state.db, *start, *end, tz, event_id).await?
+        }
+        _ => vec![],
+    };
     Ok(Some(Invite {
         me,
         replied,
+        event_id,
+        conflicts,
         ..parsed.invite
     }))
+}
+
+/// Reporte l'invitation dans l'agenda, comme le font Calendrier d'Apple ou Outlook : une invitation qui nous
+/// est adressée (`invited`) y est ajoutée ou mise à jour (si elle est plus récente), une annulation y marque
+/// l'événement annulé, la réponse d'un participant à un événement qu'on organise y est notée (seulement la sienne,
+/// et seulement s'il l'envoie lui-même). Rien pour un message des indésirables. Rend l'événement qui la porte.
+async fn file(
+    pool: &SqlitePool,
+    message_id: i64,
+    account: &Account,
+    parsed: &Parsed,
+    invited: bool,
+) -> Result<Option<i64>> {
+    use crate::calendar::{scheduling, Filing};
+    let (from, junk): (String, bool) = sqlx::query_as(
+        "SELECT m.from_addr, COALESCE(f.role = ?, 0) FROM messages m JOIN folders f ON f.id = m.folder_id \
+         WHERE m.id = ?",
+    )
+    .bind(envelope_core::role::FolderRole::Junk)
+    .bind(message_id)
+    .fetch_one(pool)
+    .await?;
+    let Some(object) = parsed.object() else {
+        return Ok(None);
+    };
+    let organizer_is_me = parsed
+        .invite
+        .organizer
+        .as_ref()
+        .is_some_and(|o| account.owns_address(&o.email));
+    let method = parsed.invite.method;
+    crate::calendar::file_by_uid(pool, &parsed.uid, |stored| match (method, stored) {
+        _ if junk => Filing::Keep,
+        (InviteMethod::Request, _) if invited && !parsed.invite.cancelled => {
+            scheduling::merge_request(stored, &object).into()
+        }
+        (InviteMethod::Cancel, Some(s)) if !organizer_is_me => {
+            scheduling::apply_cancel(s, &object).into()
+        }
+        (InviteMethod::Reply, Some(s)) if organizer_is_me => {
+            scheduling::apply_reply(s, &object, &from).into()
+        }
+        _ => Filing::Keep,
+    })
+    .await
 }
 
 /// Réponse prête à envoyer : le message (objet et texte rédigés par l'interface, dans sa langue) et ce qu'il faut
@@ -469,15 +544,24 @@ pub async fn prepare(
             references.push(p.clone());
         }
     }
+    let ics = reply_ics(
+        &parsed.calendar,
+        parsed.event,
+        &me,
+        reply,
+        chrono::Utc::now(),
+    );
     let message = crate::mail::smtp::OutgoingMessage {
-        to: vec![organizer.email],
-        subject,
-        body_text: body,
         in_reply_to: parent,
         references,
-        from_email: Some(me.clone()),
-        calendar: Some(reply_ics(&parsed, &me, reply, chrono::Utc::now())),
-        ..Default::default()
+        ..crate::mail::smtp::OutgoingMessage::imip(
+            me.clone(),
+            vec![organizer.email],
+            subject,
+            body,
+            "REPLY",
+            ics,
+        )
     };
     Ok(Prepared {
         account,
@@ -491,20 +575,69 @@ pub async fn prepare(
 
 /// Note la réponse envoyée (elle s'affiche sur l'invitation, et sur ses copies).
 pub async fn record(pool: &SqlitePool, p: &Prepared) -> Result<()> {
+    let me = p.message.from_email.as_deref().unwrap_or_default();
+    note_reply(
+        pool,
+        &p.account.id,
+        &p.uid,
+        &p.recurrence_id,
+        p.sequence,
+        me,
+        p.reply,
+    )
+    .await
+}
+
+/// Réponse `reply` de notre adresse `me` à l'invitation `uid` : notée pour les messages qui la portent, et sur
+/// l'événement de l'agenda (retiré si on refuse toute la série).
+pub(crate) async fn note_reply(
+    pool: &SqlitePool,
+    account_id: &str,
+    uid: &str,
+    recurrence_id: &str,
+    sequence: i64,
+    me: &str,
+    reply: Reply,
+) -> Result<()> {
     sqlx::query(
         "INSERT INTO invite_replies (account_id, uid, recurrence_id, sequence, partstat, replied_at) \
          VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (account_id, uid, recurrence_id) DO UPDATE SET \
          sequence = excluded.sequence, partstat = excluded.partstat, replied_at = excluded.replied_at",
     )
-    .bind(&p.account.id)
-    .bind(&p.uid)
-    .bind(&p.recurrence_id)
-    .bind(p.sequence)
-    .bind(p.reply)
+    .bind(account_id)
+    .bind(uid)
+    .bind(recurrence_id)
+    .bind(sequence)
+    .bind(reply)
     .bind(crate::clock::now())
     .execute(pool)
     .await?;
+    use crate::calendar::Filing;
+    crate::calendar::file_by_uid(pool, uid, |stored| match (stored, reply) {
+        (Some(_), Reply::Declined) if recurrence_id.is_empty() => Filing::Remove,
+        (Some(s), _) => {
+            let mut cal = s.clone();
+            crate::calendar::scheduling::record_reply(&mut cal, me, reply);
+            Filing::Put(cal)
+        }
+        (None, _) => Filing::Keep,
+    })
+    .await?;
     Ok(())
+}
+
+/// Ajoute l'événement du message à l'agenda (fichier d'événement, invitation qui ne nous est pas adressée) ; une
+/// version déjà enregistrée n'est remplacée que par une plus récente. Rend l'événement.
+pub async fn add_to_calendar(state: &AppState, message_id: i64) -> Result<i64> {
+    let not_found =
+        || AppError::NotFound(msg!("invite.not_found", "this message has no invitation"));
+    let (_, parsed) = read(state, message_id).await?.ok_or_else(not_found)?;
+    let object = parsed.object().ok_or_else(not_found)?;
+    crate::calendar::file_by_uid(&state.db, &parsed.uid, |stored| {
+        crate::calendar::scheduling::merge_request(stored, &object).into()
+    })
+    .await?
+    .ok_or_else(not_found)
 }
 
 /// Copie l'invitation dans un fichier `.ics` (dossier des pièces jointes) et le rend : l'agenda du système l'ouvre
@@ -628,12 +761,16 @@ DTEND;VALUE=DATE:20270302\r\nSUMMARY:Congé\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nEND:
             to: vec!["alice@example.org".into()],
             subject: "Accepté : Point projet".into(),
             body_text: "J'ai accepté.".into(),
-            calendar: Some(reply_ics(
-                &p,
-                "me@x.fr",
-                Reply::Accepted,
-                chrono::Utc::now(),
-            )),
+            calendar: Some(crate::mail::smtp::CalendarPart {
+                method: "REPLY",
+                ics: reply_ics(
+                    &p.calendar,
+                    p.event,
+                    "me@x.fr",
+                    Reply::Accepted,
+                    chrono::Utc::now(),
+                ),
+            }),
             ..Default::default()
         };
         let raw = String::from_utf8(
@@ -670,7 +807,7 @@ DTEND;VALUE=DATE:20270302\r\nSUMMARY:Congé\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nEND:
     fn reponse_conforme_et_relue() {
         let p = parse(REQUEST).unwrap();
         let now = chrono::Utc.with_ymd_and_hms(2027, 1, 2, 12, 0, 0).unwrap();
-        let ics = reply_ics(&p, "me@x.fr", Reply::Tentative, now);
+        let ics = reply_ics(&p.calendar, p.event, "me@x.fr", Reply::Tentative, now);
         assert!(ics.contains("METHOD:REPLY"), "{ics}");
         assert!(
             ics.contains("BEGIN:VTIMEZONE") && !ics.contains("VALARM"),

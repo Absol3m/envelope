@@ -1,10 +1,19 @@
 //! Commandes de l'agenda (#14, A1).
 
 use chrono::NaiveDate;
-use tauri::{AppHandle, State};
+use serde::Deserialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+use ts_rs::TS;
 
-use super::{Calendar, EventDetail, EventOccurrence, IcsImport, IMPORT_MAX_BYTES};
+use super::edit::Scope;
+use super::{
+    Calendar, CalendarChanges, EventDetail, EventDraft, EventOccurrence, IcsImport, Notice,
+    IMPORT_MAX_BYTES,
+};
 use crate::error::{AppError, Result};
+use crate::invite::Reply;
+use crate::mail::account;
+use crate::mail::smtp::OutgoingMessage;
 use crate::{picks, AppState};
 
 fn date(text: &str) -> Result<NaiveDate> {
@@ -30,11 +39,9 @@ pub async fn create_calendar(
 pub async fn update_calendar(
     state: State<'_, AppState>,
     id: i64,
-    name: Option<String>,
-    color: Option<String>,
-    visible: Option<bool>,
+    changes: CalendarChanges,
 ) -> Result<()> {
-    super::update_calendar(&state.db, id, name.as_deref(), color.as_deref(), visible).await
+    super::update_calendar(&state.db, id, &changes).await
 }
 
 #[tauri::command]
@@ -50,17 +57,176 @@ pub async fn calendar_occurrences(
     to: String,
     tz: String,
 ) -> Result<Vec<EventOccurrence>> {
-    super::occurrences(&state.db, date(&from)?, date(&to)?, &tz).await
+    let mine = account::addresses(&state.db).await?;
+    super::occurrences(&state.db, date(&from)?, date(&to)?, &tz, &mine).await
 }
 
 #[tauri::command]
 pub async fn event_detail(state: State<'_, AppState>, id: i64, comp: u32) -> Result<EventDetail> {
-    super::detail(&state.db, id, comp).await
+    let mine = account::addresses(&state.db).await?;
+    super::detail(&state.db, id, comp, &mine).await
+}
+
+/// Objet et texte d'un message aux participants, rédigés par l'interface (dans sa langue).
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export)]
+pub struct MailText {
+    pub subject: String,
+    pub body: String,
+}
+
+/// Textes des messages aux participants : invitation (ou mise à jour) et annulation.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export)]
+pub struct InviteTexts {
+    pub request: MailText,
+    pub cancel: MailText,
+}
+
+/// L'organisateur d'un brouillon doit être l'une de nos adresses (on n'invite pas au nom d'un autre).
+fn check_organizer(draft: &EventDraft, mine: &[String]) -> Result<()> {
+    match &draft.organizer {
+        Some(o) if !super::ours(mine, &o.email) => Err(AppError::Invalid(msg!(
+            "calendar.organizer",
+            "{email} isn't one of your addresses",
+            email = o.email
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Envoie les messages aux participants, en tâche de fond (l'événement est déjà enregistré) : chacun part du compte
+/// de l'organisateur (l'une de nos adresses : voir `scheduling::after_update`). Un envoi manqué est signalé à
+/// l'interface (`calendar:unsent`, nombre de messages).
+fn send_notices(app: &AppHandle, notices: Vec<Notice>, texts: InviteTexts) {
+    if notices.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let accounts = account::list(&state.db).await.unwrap_or_default();
+        let mut failed = 0u32;
+        for n in notices {
+            let text = if n.is_cancel() {
+                &texts.cancel
+            } else {
+                &texts.request
+            };
+            let method = n.method;
+            let sent = match accounts.iter().find(|a| a.owns_address(&n.from)) {
+                Some(acct) => {
+                    let message = OutgoingMessage::imip(
+                        n.from,
+                        n.to,
+                        text.subject.clone(),
+                        text.body.clone(),
+                        n.method,
+                        n.ics,
+                    );
+                    crate::commands::deliver(&app, &state, &acct.id, &message, None).await
+                }
+                None => Err(AppError::NotFound(msg!(
+                    "calendar.organizer_gone",
+                    "organizer account not found"
+                ))),
+            };
+            if let Err(e) = sent {
+                tracing::warn!(method, "calendar notice not sent: {e}");
+                failed += 1;
+            }
+        }
+        if failed > 0 {
+            let _ = app.emit("calendar:unsent", failed);
+        }
+    });
+}
+
+/// Crée un événement (heures du brouillon dans le fuseau d'affichage `tz`) ; rend son identifiant. Les participants
+/// reçoivent leur invitation (`texts`).
+#[tauri::command]
+pub async fn create_event(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    draft: EventDraft,
+    tz: String,
+    texts: InviteTexts,
+) -> Result<i64> {
+    let mine = account::addresses(&state.db).await?;
+    check_organizer(&draft, &mine)?;
+    let (id, notices) = super::create_event(&state.db, &draft, &tz, &mine).await?;
+    send_notices(&app, notices, texts);
+    Ok(id)
+}
+
+/// Modifie l'occurrence `rid` (ou tout l'événement) selon `scope` ; rend l'événement qui la porte désormais. Les
+/// participants reçoivent la mise à jour, ceux qui n'y sont plus l'annulation.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn update_event(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    rid: Option<String>,
+    scope: Scope,
+    draft: EventDraft,
+    tz: String,
+    texts: InviteTexts,
+) -> Result<i64> {
+    let mine = account::addresses(&state.db).await?;
+    check_organizer(&draft, &mine)?;
+    let (out, notices) =
+        super::update_event(&state.db, id, rid.as_deref(), scope, &draft, &tz, &mine).await?;
+    send_notices(&app, notices, texts);
+    Ok(out)
 }
 
 #[tauri::command]
-pub async fn delete_events(state: State<'_, AppState>, ids: Vec<i64>) -> Result<()> {
-    super::delete_events(&state.db, &ids).await
+pub async fn delete_event(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    rid: Option<String>,
+    scope: Scope,
+    texts: InviteTexts,
+) -> Result<()> {
+    let mine = account::addresses(&state.db).await?;
+    let notices = super::delete_event(&state.db, id, rid.as_deref(), scope, &mine).await?;
+    send_notices(&app, notices, texts);
+    Ok(())
+}
+
+/// Répond à une invitation depuis l'agenda (toute la série ; objet et texte rédigés par l'interface), puis note la
+/// réponse (sur l'événement, et sur les messages qui portent l'invitation).
+#[tauri::command]
+pub async fn respond_to_event(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    reply: Reply,
+    text: MailText,
+) -> Result<()> {
+    let accounts = account::list(&state.db).await?;
+    let r = super::rsvp(&state.db, id, reply, &accounts).await?;
+    let message = OutgoingMessage::imip(
+        r.me.clone(),
+        vec![r.organizer],
+        text.subject,
+        text.body,
+        "REPLY",
+        r.ics,
+    );
+    crate::commands::deliver(&app, &state, &r.account_id, &message, None).await?;
+    crate::invite::note_reply(
+        &state.db,
+        &r.account_id,
+        &r.uid,
+        "",
+        r.sequence,
+        &r.me,
+        reply,
+    )
+    .await
 }
 
 /// Choisit un fichier `.ics` et en importe les événements dans l'agenda. `None` si l'utilisateur annule.

@@ -297,7 +297,14 @@
       "read_only": "Cet agenda est en lecture seule",
       "no_events": "Ce fichier ne contient aucun événement",
       "date": "Date non valable : {{date}}",
-      "file_too_large": "Ce fichier d'agenda est trop volumineux (64 Mo au plus)"
+      "file_too_large": "Ce fichier d'agenda est trop volumineux (64 Mo au plus)",
+      "times": "L'événement doit finir après son début",
+      "timezone": "Fuseau horaire inconnu : {{zone}}",
+      "too_long": "Ce texte est trop long",
+      "url": "Lien invalide : {{url}}",
+      "alarm": "Rappel invalide",
+      "organizer": "{{email}} n’est pas l’une de vos adresses",
+      "organizer_gone": "Le compte de l’organisateur n’existe plus"
     }
   },
   "load": "Chargement impossible",

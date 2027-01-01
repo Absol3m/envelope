@@ -1,6 +1,6 @@
 /** Placement des occurrences dans les vues de l'agenda (calculs purs, testés dans `__tests__/calendarLayout.test.ts`). */
 import type { EventOccurrence } from "./api";
-import { addDays, dayOf, diffDays, minutesOf, startOfMonth, startOfWeek, type Day } from "./days";
+import { addDays, addMinutes, dayOf, diffDays, minutesOf, startOfMonth, startOfWeek, wallAt, wallDiff, type Day } from "./days";
 
 export type CalendarView = "day" | "week" | "month" | "list";
 /** Jours de la vue « Liste ». */
@@ -103,4 +103,26 @@ export function blocks(occs: EventOccurrence[], day: Day): Block[] {
   }
   close();
   return items;
+}
+
+/** Pas des heures quand on glisse dans la grille (minutes). */
+export const SNAP = 15;
+export const snap = (minutes: number) => Math.max(0, Math.min(DAY_MINUTES, Math.round(minutes / SNAP) * SNAP));
+
+/** Occurrence glissée du jour `from` au jour `to` : à `minutes` dans la grille horaire (moins l'écart `grab` entre le
+ *  pointeur et son début), sinon à la même heure ; la durée est gardée. */
+export function moveTo(occ: Pick<EventOccurrence, "start" | "end" | "allDay">, from: Day, to: Day, minutes: number | null, grab = 0): { start: string; end: string } {
+  const span = wallDiff(occ.start, occ.end);
+  if (occ.allDay) {
+    const start = addDays(occ.start, diffDays(from, to));
+    return { start, end: addDays(start, span / DAY_MINUTES) };
+  }
+  const start = minutes === null ? wallAt(addDays(dayOf(occ.start), diffDays(from, to)), minutesOf(occ.start)) : wallAt(to, Math.max(0, minutes - grab));
+  return { start, end: addMinutes(start, span) };
+}
+
+/** Fin étirée jusqu'à `minutes` du jour `day` : au moins un pas après le début. */
+export function resizeTo(occ: Pick<EventOccurrence, "start">, day: Day, minutes: number): string {
+  const end = wallAt(day, minutes);
+  return wallDiff(occ.start, end) < SNAP ? addMinutes(occ.start, SNAP) : end;
 }

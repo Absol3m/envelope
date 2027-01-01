@@ -4,7 +4,8 @@ import { compileSpec, parseSearch, type SearchableMessage } from "./searchSpec";
 import { classify } from "./categories";
 import { DEFAULT_EXPIRY_DAYS, linkExpires, SHARE_NAMES } from "./share";
 import type { FolderRole } from "./bindings/FolderRole";
-import { demoCalendar } from "./mockCalendar";
+import { addDays, dayOf, nowIn, wallAt } from "./days";
+import { demoAddInvite, demoCalendar } from "./mockCalendar";
 import { demoCardAddresses, demoContacts } from "./mockContacts";
 import type { Account, Backend, Invite, ReminderKind, Rule, Detected, DiskEncryption, LockStatus, OutgoingMessage, Template, DetailAttachment, DetailMessage, FolderRow, McpInfo, PgpAcceptanceInfo, PgpKeyInfo, PgpSigningInfo, ShareKind, ShareService, SmimeCertInfo, ThreadDetail, ThreadQuery, ThreadSummary } from "./api";
 import { delay } from "./mockDelay";
@@ -139,7 +140,7 @@ const DEMO_PHOTO = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="ht
 const T: MockThread[] = [];
 /** Invitations d'agenda des messages de la démo (le moteur les lit dans la pièce jointe iCalendar). */
 const INVITES = new Map<number, Invite>();
-/** Prochain lundi, 10:00–10:45 heure locale. */
+/** Prochain lundi, 10:00–10:45 heure locale (en conflit avec la planification de l'agenda). */
 function demoInvite(): Invite {
   const start = new Date(NOW);
   start.setDate(start.getDate() + ((8 - start.getDay()) % 7 || 7));
@@ -151,7 +152,7 @@ function demoInvite(): Invite {
     method: "request", summary: d("calendar.summary"), location: d("calendar.location"),
     start: { at, floating: false }, end: { at: at + 45 * 60_000, floating: false }, allDay: false, recurring: true, cancelled: false,
     organizer: { name: "Camille Laurent", email: "camille.laurent@atelier-nord.fr" },
-    attendees, attendeeCount: attendees.length, me: "alex@atelier-nord.fr", replied: null,
+    attendees, attendeeCount: attendees.length, me: "alex@atelier-nord.fr", replied: null, eventId: null, conflicts: [],
   };
 }
 const add = (accountId: string, role: MockThread["role"], messages: MockMessage[], attachments: DetailAttachment[] = [], starred = false) => {
@@ -553,11 +554,29 @@ export const demoBackend: Backend = {
   saveAttachments: () => delay(0, 60),
   dragAttachments: () => Promise.resolve(), // pas de fichier à glisser hors du navigateur
   inlineImages: () => delay({}, 10),
-  messageInvite: (messageId) => delay(INVITES.get(messageId) ?? null, 20),
+  // Comme le moteur : l'invitation qui nous est adressée rejoint l'agenda ; conflits : les événements qui la chevauchent.
+  messageInvite: async (messageId, tz) => {
+    const invite = INVITES.get(messageId);
+    if (!invite?.start || !invite.end) return delay(null, 20);
+    if (invite.eventId === null && invite.me && invite.replied !== "declined") invite.eventId = demoAddInvite(invite);
+    const wall = (ms: number) => { const { day, minutes } = nowIn(tz, new Date(ms)); return wallAt(day, minutes); };
+    const [from, to] = [wall(invite.start.at), wall(invite.end.at)];
+    const around = await demoCalendar.calendarOccurrences(dayOf(from), addDays(dayOf(to), 1), tz);
+    invite.conflicts = around.filter((o) => o.eventId !== invite.eventId && !o.allDay && o.start < to && o.end > from);
+    return delay({ ...invite }, 20);
+  },
   replyToInvite: async (messageId, reply) => {
     const invite = INVITES.get(messageId);
     if (invite) invite.replied = reply;
+    if (invite?.eventId) await demoCalendar.respondToEvent(invite.eventId, reply, { subject: "", body: "" });
+    if (invite && reply === "declined") invite.eventId = null;
     return delay(undefined);
+  },
+  addInviteToCalendar: (messageId) => {
+    const invite = INVITES.get(messageId);
+    if (!invite?.start) return Promise.reject(new Error(t("demo:unavailable")));
+    invite.eventId ??= demoAddInvite(invite);
+    return delay(invite.eventId);
   },
   openInvite: () => delay(undefined, 60),
   downloadMessage: (messageId) => {

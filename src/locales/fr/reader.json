@@ -117,7 +117,13 @@
     "addToCalendar": "Ajouter à l'agenda",
     "youReplied": "Vous avez répondu : {{status}}",
     "sent": "Réponse envoyée à {{organizer}} : {{status}}",
-    "failed": "La réponse n'a pas pu être envoyée — {{error}}"
+    "failed": "La réponse n'a pas pu être envoyée — {{error}}",
+    "added": "Ajouté à votre agenda",
+    "show": "Voir dans l’agenda",
+    "openInSystem": "Ouvrir dans le calendrier du système",
+    "openInSystemHint": "Ouvrir l’invitation dans l’application de calendrier de l’ordinateur",
+    "conflicts_one": "En conflit avec {{list}}",
+    "conflicts_other": "En conflit avec {{count}} événements : {{list}}"
   },
   "dragHint": "Glisser vers le bureau ou une autre application pour le copier",
   "openContact": "Ouvrir la fiche du contact",

@@ -117,7 +117,13 @@
     "addToCalendar": "Add to calendar",
     "youReplied": "You answered: {{status}}",
     "sent": "Answer sent to {{organizer}}: {{status}}",
-    "failed": "The answer couldn't be sent — {{error}}"
+    "failed": "The answer couldn't be sent — {{error}}",
+    "added": "Added to your calendar",
+    "show": "Show in calendar",
+    "openInSystem": "Open in system calendar",
+    "openInSystemHint": "Open the invitation in your computer's calendar app",
+    "conflicts_one": "Conflicts with {{list}}",
+    "conflicts_other": "Conflicts with {{count}} events: {{list}}"
   },
   "dragHint": "Drag to the desktop or another app to copy it",
   "openContact": "Open contact card",

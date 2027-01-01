@@ -15,10 +15,13 @@ interface Props {
   backend: Backend;
   accountId: string;
   autoFocus?: boolean;
+  /** Dans un formulaire (éditeur d'événement) : encadré, sans libellé visible, texte indicatif `placeholder`. */
+  boxed?: boolean;
+  placeholder?: string;
 }
 
 /** Champ de destinataires : pastilles, saisie libre (virgule, point-virgule, collage) et suggestions locales. */
-export function RecipientField({ label, value, onChange, backend, accountId, autoFocus }: Props) {
+export function RecipientField({ label, value, onChange, backend, accountId, autoFocus, boxed, placeholder }: Props) {
   const [text, setText] = useState("");
   const [invalid, setInvalid] = useState(false);
   const [options, setOptions] = useState<Option[]>([]);
@@ -67,8 +70,8 @@ export function RecipientField({ label, value, onChange, backend, accountId, aut
   };
 
   return (
-    <div className="relative flex min-h-[38px] items-start gap-2 border-b border-border px-4 py-1.5" onClick={() => ref.current?.focus()}>
-      <span className="w-6 shrink-0 pt-[5px] text-[12px] text-muted">{label}</span>
+    <div className={cn("relative flex items-start gap-2", boxed ? "min-h-8 rounded-md border border-border bg-bg px-2 py-0.5" : "min-h-[38px] border-b border-border px-4 py-1.5")} onClick={() => ref.current?.focus()}>
+      {!boxed && <span className="w-6 shrink-0 pt-[5px] text-[12px] text-muted">{label}</span>}
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
         {value.map((r) => (
           <span key={r.address} className="inline-flex max-w-full items-center gap-1 rounded-full bg-accent/10 py-0.5 pl-2.5 pr-1 text-[12.5px] text-fg" title={r.address}>
@@ -82,10 +85,11 @@ export function RecipientField({ label, value, onChange, backend, accountId, aut
           ref={ref}
           autoFocus={autoFocus}
           aria-label={label}
+          placeholder={value.length === 0 ? placeholder : undefined}
           autoComplete="off"
           spellCheck={false}
           value={text}
-          className={cn("min-w-[120px] flex-1 bg-transparent py-1 text-[13.5px] outline-none", invalid && "text-danger")}
+          className={cn("min-w-[120px] flex-1 bg-transparent py-1 outline-none placeholder:text-faint", boxed ? "text-[13px]" : "text-[13.5px]", invalid && "text-danger")}
           onChange={(e) => { setText(e.target.value); setInvalid(false); }}
           onBlur={() => commit()}
           onPaste={(e) => {
@@ -117,7 +121,7 @@ export function RecipientField({ label, value, onChange, backend, accountId, aut
         />
       </div>
       {options.length > 0 && (
-        <ul role="listbox" className="absolute left-12 top-full z-10 mt-1 w-[min(380px,80%)] overflow-hidden rounded-xl bg-elevated p-1 shadow-pop">
+        <ul role="listbox" className={cn("absolute top-full z-10 mt-1 w-[min(380px,80%)] overflow-hidden rounded-xl bg-elevated p-1 shadow-pop", boxed ? "left-0" : "left-12")}>
           {options.map((a, i) => (
             <li key={a.address} role="option" aria-selected={i === active}>
               <button

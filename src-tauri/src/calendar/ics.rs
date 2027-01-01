@@ -13,8 +13,8 @@ use calcard::icalendar::{
     ICalendarParameter, ICalendarProperty, ICalendarRecurrenceRule, ICalendarStatus,
     ICalendarValue, ICalendarWeekday,
 };
-use chrono::{DateTime, Datelike, Months, NaiveDate, NaiveDateTime, TimeDelta, Utc};
-use serde::Serialize;
+use chrono::{DateTime, Datelike, Months, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Utc};
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// Occurrences calculées au plus par objet : une répétition quotidienne de plus de cinquante ans. Au-delà, les
@@ -37,6 +37,14 @@ pub fn master(cal: &ICalendar) -> Option<&ICalendarComponent> {
     master_id(cal).map(|i| &cal.components[i])
 }
 
+/// `SEQUENCE` d'un composant (0 sans).
+pub fn sequence(c: &ICalendarComponent) -> i64 {
+    c.property(&ICalendarProperty::Sequence)
+        .and_then(|e| e.values.first())
+        .and_then(ICalendarValue::as_integer)
+        .unwrap_or(0)
+}
+
 /// Date seule (`VALUE=DATE`) : journée entière.
 pub fn all_day(comp: &ICalendarComponent) -> bool {
     comp.property(&ICalendarProperty::Dtstart)
@@ -54,9 +62,19 @@ pub fn rrule(comp: &ICalendarComponent) -> Option<&ICalendarRecurrenceRule> {
         })
 }
 
-/// Défaut de calcard 0.3.14 (`expand_dates`, `start_tz` pris du seul `TZID`) : un début en UTC (`…Z`) sans `TZID` prend le fuseau par défaut pour les occurrences
-/// suivantes (décalées d'autant). On lui donne `TZID=UTC`, ce qui ne change pas l'instant, avant de calculer.
-fn with_utc_starts(cal: Cow<'_, ICalendar>) -> Cow<'_, ICalendar> {
+/// Défauts de calcard 0.3.14 (`expand_dates`, figé : son dépôt est archivé, voir #158), corrigés sur une copie avant
+/// de calculer, sans changer le sens de l'objet :
+/// - un début en UTC (`…Z`) sans `TZID` prend le fuseau par défaut (toutes les occurrences décalées d'autant) : on
+///   lui donne `TZID=UTC` ;
+/// - `UNTIL` est lu comme une heure flottante, même en UTC (`…Z`, la forme exigée quand le début a un fuseau, celle
+///   de Google et d'Outlook) : la dernière occurrence disparaissait à l'est de Greenwich. On l'écrit en heure murale
+///   du fuseau du début ;
+/// - une exception (`RECURRENCE-ID`) n'est reliée à sa série que si leurs `SEQUENCE` sont égaux, alors qu'Outlook et
+///   Google n'augmentent souvent que celui de l'exception : l'occurrence d'origine restait affichée à côté. On
+///   donne aux exceptions le `SEQUENCE` de la série.
+fn for_calcard(cal: Cow<'_, ICalendar>) -> Cow<'_, ICalendar> {
+    use super::edit::Form;
+    let events = || cal.components.iter().filter(|c| is_event(c));
     let is_utc_start = |e: &ICalendarEntry| {
         e.name == ICalendarProperty::Dtstart
             && e.tz_id().is_none()
@@ -67,23 +85,60 @@ fn with_utc_starts(cal: Cow<'_, ICalendar>) -> Cow<'_, ICalendar> {
                     d.has_time() && d.tz_hour == Some(0) && d.tz_minute.unwrap_or(0) == 0
                 })
     };
-    if !cal
-        .components
-        .iter()
-        .any(|c| is_event(c) && c.entries.iter().any(is_utc_start))
-    {
+    let utc_until = |c: &ICalendarComponent| {
+        rrule(c)
+            .and_then(|r| r.until.as_ref())
+            .is_some_and(|u| u.tz_hour.is_some())
+    };
+    let seq = sequence;
+    let series_seq = master(&cal).filter(|m| m.is_recurrent()).map(seq);
+    let uneven = series_seq.is_some_and(|s| {
+        events().any(|c| c.has_property(&ICalendarProperty::RecurrenceId) && seq(c) != s)
+    });
+    if !uneven && !events().any(|c| c.entries.iter().any(is_utc_start) || utc_until(c)) {
         return cal;
     }
+    let resolver_cal = cal.clone().into_owned();
     let mut cal = cal.into_owned();
     for c in cal.components.iter_mut().filter(|c| is_event(c)) {
         for e in c.entries.iter_mut().filter(|e| is_utc_start(e)) {
             e.params.push(ICalendarParameter::tzid("UTC".to_string()));
         }
+        let zone = Form::of(c.property(&ICalendarProperty::Dtstart)).tz(&resolver_cal);
+        for e in c.entries.iter_mut() {
+            match (&e.name, e.values.first_mut()) {
+                (ICalendarProperty::Rrule, Some(ICalendarValue::RecurrenceRule(r))) => {
+                    if let Some(u) = r.until.as_mut().filter(|u| u.tz_hour.is_some()) {
+                        if let Some(at) = wall(u) {
+                            let local = match zone {
+                                Tz::Floating => at,
+                                z => z.from_utc_datetime(&at).naive_local(),
+                            };
+                            let mut v = super::edit::Form::Floating.value(local);
+                            if !u.has_time() {
+                                (v.hour, v.minute, v.second) = (None, None, None);
+                            }
+                            *u = v;
+                        }
+                    }
+                }
+                (ICalendarProperty::Sequence, Some(ICalendarValue::Integer(n))) => {
+                    if let Some(s) = series_seq {
+                        *n = s;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(s) = series_seq.filter(|_| !c.has_property(&ICalendarProperty::Sequence)) {
+            c.add_sequence(s);
+        }
     }
     Cow::Owned(cal)
 }
 
-fn wall(d: &PartialDateTime) -> Option<NaiveDateTime> {
+/// Heure murale d'une valeur iCalendar (UTC : l'heure en UTC).
+pub(crate) fn wall(d: &PartialDateTime) -> Option<NaiveDateTime> {
     NaiveDate::from_ymd_opt(i32::from(d.year?), u32::from(d.month?), u32::from(d.day?))?
         .and_hms_opt(
             u32::from(d.hour.unwrap_or(0)),
@@ -92,7 +147,10 @@ fn wall(d: &PartialDateTime) -> Option<NaiveDateTime> {
         )
 }
 
-fn date_value<'a>(c: &'a ICalendarComponent, p: &ICalendarProperty) -> Option<&'a PartialDateTime> {
+pub(crate) fn date_value<'a>(
+    c: &'a ICalendarComponent,
+    p: &ICalendarProperty,
+) -> Option<&'a PartialDateTime> {
     c.property(p)
         .and_then(|e| e.values.first())
         .and_then(ICalendarValue::as_partial_date_time)
@@ -233,10 +291,15 @@ fn expand(
         Some((from, to)) => narrowed(Cow::Borrowed(cal), from.naive_utc(), to.naive_utc()),
         None => Cow::Borrowed(cal),
     };
-    with_utc_starts(cal).expand_dates(tz, limit).events
+    for_calcard(cal).expand_dates(tz, limit).events
 }
 
-type Expanded = CalendarEvent<DateTime<Tz>, TimeOrDelta<DateTime<Tz>, TimeDelta>>;
+/// Toutes les occurrences (jusqu'à `EXPAND_LIMIT`).
+pub(crate) fn expand_all(cal: &ICalendar, tz: Tz) -> Vec<Expanded> {
+    expand(cal, tz, EXPAND_LIMIT, None)
+}
+
+pub(crate) type Expanded = CalendarEvent<DateTime<Tz>, TimeOrDelta<DateTime<Tz>, TimeDelta>>;
 
 pub fn end_of(e: &Expanded) -> DateTime<Tz> {
     match &e.end {
@@ -255,6 +318,8 @@ pub struct Index {
     pub first_start: Option<i64>,
     pub last_end: Option<i64>,
     pub recurring: bool,
+    /// Porte au moins un rappel (`VALARM`) : vu par la boucle des rappels.
+    pub has_alarms: bool,
 }
 
 pub fn index(cal: &ICalendar) -> Index {
@@ -279,6 +344,10 @@ pub fn index(cal: &ICalendar) -> Index {
             last_end
         },
         recurring: master.is_some_and(|c| c.is_recurrent()),
+        has_alarms: cal
+            .components
+            .iter()
+            .any(|c| c.component_type == ICalendarComponentType::VAlarm),
     }
 }
 
@@ -292,6 +361,8 @@ pub struct Occurrence {
     pub end: NaiveDateTime,
     pub all_day: bool,
     pub cancelled: bool,
+    /// Origine (`RECURRENCE-ID`) d'une occurrence de série, sous sa forme iCalendar (`edit::Form::text`).
+    pub rid: Option<String>,
 }
 
 /// Occurrences qui touchent `[from, to)`. Les heures flottantes et les journées entières sont lues dans `tz`.
@@ -317,7 +388,16 @@ fn in_range(
     from: DateTime<Utc>,
     to: DateTime<Utc>,
 ) -> Vec<Occurrence> {
+    use super::edit::Form;
     let mut out = Vec::new();
+    let series = master(cal).filter(|m| m.is_recurrent()).map(|m| {
+        let form = Form::of(m.property(&ICalendarProperty::Dtstart));
+        let zone = match &form {
+            Form::Zoned(name) => cal.build_tz_resolver().resolve_or_default(Some(name)),
+            _ => Tz::Floating,
+        };
+        (form, zone)
+    });
     for e in expanded {
         let Some(comp) = cal.component_by_id(e.comp_id).filter(|c| is_event(c)) else {
             continue;
@@ -337,18 +417,34 @@ fn in_range(
         if all_day && end_local <= start_local {
             end_local = start_local + TimeDelta::days(1);
         }
+        let rid = match comp.property(&ICalendarProperty::RecurrenceId) {
+            Some(r) => r
+                .values
+                .first()
+                .and_then(ICalendarValue::as_partial_date_time)
+                .and_then(wall)
+                .map(|w| Form::of(Some(r)).text(w)),
+            None => series.as_ref().map(|(form, zone)| {
+                form.text(match form {
+                    Form::Utc => start.naive_utc(),
+                    Form::Zoned(_) => start.with_timezone(zone).naive_local(),
+                    _ => start.naive_local(),
+                })
+            }),
+        };
         out.push(Occurrence {
             comp: e.comp_id,
             start: start_local,
             end: end_local,
             all_day,
             cancelled: comp.status() == Some(&ICalendarStatus::Cancelled),
+            rid,
         });
     }
     out
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, rename = "RepeatFreq")]
 #[serde(rename_all = "lowercase")]
 pub enum Freq {
@@ -361,7 +457,7 @@ pub enum Freq {
     Secondly,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub enum Weekday {
     #[serde(rename = "MO")]
@@ -381,7 +477,7 @@ pub enum Weekday {
 }
 
 /// Jour d'une règle : `nth` 1 pour « le premier », -1 pour « le dernier » ; `None` : chaque semaine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct RepeatDay {
     pub nth: Option<i16>,
@@ -389,20 +485,21 @@ pub struct RepeatDay {
 }
 
 /// Règle de répétition, telle que l'interface la décrit.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct Repeat {
     pub freq: Freq,
     pub interval: u16,
     pub count: Option<u32>,
-    /// `AAAA-MM-JJ`.
+    /// Dernier jour (inclus), `AAAA-MM-JJ`, dans le fuseau de l'événement.
     pub until: Option<String>,
     pub by_day: Vec<RepeatDay>,
     pub by_month_day: Vec<i8>,
 }
 
-pub fn repeat(r: &ICalendarRecurrenceRule) -> Repeat {
+/// `tz` : fuseau du début de l'événement (un `UNTIL` en UTC y est ramené pour en prendre le jour).
+pub fn repeat(r: &ICalendarRecurrenceRule, tz: &Tz) -> Repeat {
     let freq = match r.freq {
         ICalendarFrequency::Yearly => Freq::Yearly,
         ICalendarFrequency::Monthly => Freq::Monthly,
@@ -425,10 +522,15 @@ pub fn repeat(r: &ICalendarRecurrenceRule) -> Repeat {
         freq,
         interval: r.interval.unwrap_or(1).max(1),
         count: r.count,
-        until: r
-            .until
-            .as_ref()
-            .and_then(|u| Some(format!("{:04}-{:02}-{:02}", u.year?, u.month?, u.day?))),
+        until: r.until.as_ref().and_then(|u| {
+            let at = wall(u)?;
+            let local = if u.tz_hour.is_some() && !matches!(tz, Tz::Floating) {
+                tz.from_utc_datetime(&at).naive_local()
+            } else {
+                at
+            };
+            Some(local.format("%Y-%m-%d").to_string())
+        }),
         by_day: r
             .byday
             .iter()
@@ -534,6 +636,7 @@ pub fn split(cal: &ICalendar) -> Vec<(String, ICalendar)> {
 }
 
 /// En-tête des objets créés ici.
+pub const PRODID: &str = "-//Envelope//Envelope//EN";
 const EMPTY: &str =
     "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Envelope//Envelope//EN\r\nEND:VCALENDAR\r\n";
 
@@ -614,7 +717,7 @@ mod tests {
                 .as_deref(),
             Some("Point déplacé")
         );
-        let r = repeat(rrule(master(&cal).unwrap()).unwrap());
+        let r = repeat(rrule(master(&cal).unwrap()).unwrap(), &Tz::UTC);
         assert_eq!(
             (r.freq, r.interval, r.by_day.clone()),
             (
@@ -628,7 +731,7 @@ mod tests {
         );
     }
 
-    /// `with_utc_starts` : sans lui, calcard 0.3.14 recale les occurrences suivantes sur le fuseau d'affichage.
+    /// `for_calcard` : sans lui, calcard 0.3.14 recale les occurrences suivantes sur le fuseau d'affichage.
     #[test]
     fn repetition_en_utc_sans_tzid() {
         let text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:u\r\nDTSTART:20260301T080000Z\r\nDURATION:PT30M\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
@@ -640,6 +743,22 @@ mod tests {
             .map(|o| o.start.format("%d %H:%M").to_string())
             .collect();
         assert_eq!(starts, ["01 09:00", "02 09:00"]);
+    }
+
+    /// `for_calcard` : `UNTIL` en UTC (forme de Google) et exception dont seul le `SEQUENCE` a augmenté (Outlook).
+    #[test]
+    fn fin_en_utc_et_exception_plus_recente() {
+        let text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:g\r\nSEQUENCE:0\r\nDTSTART;TZID=Europe/Paris:20260302T093000\r\nDURATION:PT1H\r\nRRULE:FREQ=WEEKLY;UNTIL=20260316T083000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:g\r\nSEQUENCE:2\r\nRECURRENCE-ID;TZID=Europe/Paris:20260309T093000\r\nDTSTART;TZID=Europe/Paris:20260310T140000\r\nDURATION:PT1H\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let cal = ICalendar::parse(text).unwrap();
+        let paris = Tz::from_str("Europe/Paris").unwrap();
+        let occ = occurrences(&cal, paris, utc(2026, 3, 1), utc(2026, 4, 1));
+        let starts: Vec<String> = occ
+            .iter()
+            .map(|o| o.start.format("%d %H:%M").to_string())
+            .collect();
+        assert_eq!(starts, ["02 09:30", "10 14:00", "16 09:30"]);
+        assert_eq!(occ[1].rid.as_deref(), Some("20260309T093000"));
+        assert_eq!(occ[2].rid.as_deref(), Some("20260316T093000"));
     }
 
     #[test]

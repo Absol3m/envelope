@@ -14,5 +14,10 @@
     "morning": "Suspendre les notifications jusqu'à demain matin",
     "forever": "Suspendre les notifications jusqu'à leur réactivation",
     "settings": "Réglages des notifications…"
-  }
+  },
+  "eventReminder": "Rappel d'agenda",
+  "eventAt": "À {{time}}",
+  "eventAllDay": "Toute la journée, {{date}}",
+  "conversationsBack_one": "Une conversation revient",
+  "conversationsBack_other": "{{count}} conversations reviennent"
 }

@@ -297,7 +297,14 @@
       "read_only": "This calendar is read-only",
       "no_events": "This file contains no event",
       "date": "Invalid date: {{date}}",
-      "file_too_large": "This calendar file is too large (64 MB at most)"
+      "file_too_large": "This calendar file is too large (64 MB at most)",
+      "times": "The event must end after it starts",
+      "timezone": "Unknown time zone: {{zone}}",
+      "too_long": "This text is too long",
+      "url": "Invalid link: {{url}}",
+      "alarm": "Invalid reminder",
+      "organizer": "{{email}} isn't one of your addresses",
+      "organizer_gone": "The organizer's account no longer exists"
     }
   },
   "load": "Couldn't load",

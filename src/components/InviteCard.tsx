@@ -1,32 +1,32 @@
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { CalendarDays, CalendarPlus, Check, HelpCircle, MapPin, Repeat, X } from "lucide-react";
-import type { Invite, InviteReply, PartStat } from "@/lib/api";
+import { AlertTriangle, CalendarCheck, CalendarDays, CalendarPlus, ExternalLink, MapPin, Repeat } from "lucide-react";
+import type { Invite, InviteReply, PartStat, When } from "@/lib/api";
+import { timeText } from "@/lib/calendarRepeat";
+import { REPLIES, replyMail, replySent } from "@/lib/inviteReply";
+import { calendarTz, dayOf, nowIn } from "@/lib/days";
 import { displayName, eventRange } from "@/lib/format";
 import { t as tr } from "@/lib/i18n";
 import { useMail } from "@/lib/store";
 import { cn, errText } from "@/lib/utils";
 import { btnGhost } from "./ui/primitives";
 
-const REPLIES: { reply: InviteReply; icon: typeof Check }[] = [
-  { reply: "accepted", icon: Check },
-  { reply: "tentative", icon: HelpCircle },
-  { reply: "declined", icon: X },
-];
-
 /** Libellé d'une participation (« a accepté », « peut-être »…). */
 const statusLabel = (s: PartStat) => tr(`reader:invite.status.${s}`);
+
+/** Jour d'un instant dans le fuseau de l'agenda (heure flottante : telle quelle). */
+const dayIn = (w: When, tz: string) => nowIn(w.floating ? "UTC" : tz, new Date(w.at)).day;
 
 /** Invitation d'agenda jointe au message : quand, où, qui, et la réponse (envoyée à l'organisateur). Le contenu vient de
  *  l'expéditeur : affiché comme texte seulement. */
 export function InviteCard({ messageId, myName }: { messageId: number; myName: string }) {
-  const { backend, toast } = useMail(useShallow((s) => ({ backend: s.backend, toast: s.toast })));
+  const { backend, toast, setModule } = useMail(useShallow((s) => ({ backend: s.backend, toast: s.toast, setModule: s.setModule })));
   const [invite, setInvite] = useState<Invite | null>(null);
   const [busy, setBusy] = useState<InviteReply | null>(null);
 
   useEffect(() => {
     let live = true;
-    backend.messageInvite(messageId).then((i) => live && setInvite(i), () => {});
+    backend.messageInvite(messageId, calendarTz()).then((i) => live && setInvite(i), () => {});
     return () => { live = false; };
   }, [backend, messageId]);
 
@@ -41,9 +41,11 @@ export function InviteCard({ messageId, myName }: { messageId: number; myName: s
     setBusy(r);
     try {
       const name = myName || invite.me || "";
-      await backend.replyToInvite(messageId, r, tr(`reader:invite.subject.${r}`, { summary }), tr(`reader:invite.body.${r}`, { name, summary }));
-      setInvite({ ...invite, replied: r });
-      toast({ message: tr("reader:invite.sent", { status: statusLabel(r), organizer: displayName(invite.organizer?.name, invite.organizer?.email) }) });
+      const mail = replyMail(r, summary, name);
+      await backend.replyToInvite(messageId, r, mail.subject, mail.body);
+      // Refusée : l'invitation quitte l'agenda.
+      setInvite({ ...invite, replied: r, eventId: r === "declined" ? null : invite.eventId });
+      toast({ message: replySent(r, invite.organizer) });
     } catch (e) {
       toast({ message: tr("reader:invite.failed", { error: errText(e) }), tone: "error", duration: 6000 });
     } finally {
@@ -51,6 +53,21 @@ export function InviteCard({ messageId, myName }: { messageId: number; myName: s
     }
   };
   const open = () => backend.openInvite(messageId).catch((e) => toast({ message: errText(e), tone: "error" }));
+  /** Ouvre l'agenda sur l'événement. */
+  const show = async (eventId: number) => {
+    const { useCalendar } = await import("@/lib/calendar");
+    setModule("calendar");
+    await useCalendar.getState().reveal(eventId, invite.start ? dayIn(invite.start, calendarTz()) : nowIn(calendarTz()).day);
+  };
+  const add = async () => {
+    try {
+      const eventId = await backend.addInviteToCalendar(messageId);
+      setInvite({ ...invite, eventId });
+      toast({ message: tr("reader:invite.added"), actionLabel: tr("reader:invite.show"), onAction: () => void show(eventId) });
+    } catch (e) {
+      toast({ message: errText(e), tone: "error" });
+    }
+  };
 
   return (
     <section aria-label={tr("reader:invite.label")} className="anim-fade-in mt-3 rounded-lg border border-border bg-bg-subtle px-3.5 py-3 text-[13px]">
@@ -66,6 +83,12 @@ export function InviteCard({ messageId, myName }: { messageId: number; myName: s
           {invite.location && <p className="flex items-center gap-1.5 text-muted"><MapPin size={12} className="shrink-0" /><span className="truncate">{invite.location}</span></p>}
           {invite.organizer && <p className="text-muted">{tr("reader:invite.organizer", { name: displayName(invite.organizer.name, invite.organizer.email) })}</p>}
           {replier && <p>{tr("reader:invite.replied", { name: displayName(replier.name, replier.email), status: statusLabel(replier.status) })}</p>}
+          {invite.conflicts.length > 0 && !invite.cancelled && (
+            <p className="flex items-start gap-1.5 text-amber-600 dark:text-amber-400">
+              <AlertTriangle size={12} className="mt-[3px] shrink-0" />
+              <span>{tr("reader:invite.conflicts", { count: invite.conflicts.length, list: invite.conflicts.slice(0, 3).map((c) => `${c.summary || tr("reader:invite.untitled")} (${timeText(c.start)}–${timeText(c.end)}${dayOf(c.end) !== dayOf(c.start) ? "…" : ""})`).join(", ") })}</span>
+            </p>
+          )}
           {!replier && others.length > 0 && (
             <p className="text-muted" title={others.map((a) => `${displayName(a.name, a.email)} — ${statusLabel(a.status)}`).join("\n")}>
               {tr("reader:invite.attendees", { count: invite.attendeeCount })}
@@ -73,14 +96,17 @@ export function InviteCard({ messageId, myName }: { messageId: number; myName: s
           )}
         </div>
       </div>
-      {(canReply || canAdd) && (
+      {(canReply || canAdd || invite.eventId !== null) && (
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5 pl-[30px]">
           {canReply && REPLIES.map(({ reply: r, icon: Icon }) => (
             <button key={r} className={cn(btnGhost, invite.replied === r && "bg-accent-soft text-accent")} disabled={busy !== null} aria-pressed={invite.replied === r} onClick={() => void reply(r)}>
               <Icon size={14} />{tr(`reader:invite.reply.${r}`)}
             </button>
           ))}
-          {canAdd && <button className={btnGhost} onClick={() => void open()}><CalendarPlus size={14} />{tr("reader:invite.addToCalendar")}</button>}
+          {invite.eventId !== null
+            ? <button className={btnGhost} onClick={() => void show(invite.eventId!)}><CalendarCheck size={14} />{tr("reader:invite.show")}</button>
+            : canAdd && <button className={btnGhost} onClick={() => void add()}><CalendarPlus size={14} />{tr("reader:invite.addToCalendar")}</button>}
+          {canAdd && <button className={btnGhost} onClick={() => void open()} title={tr("reader:invite.openInSystemHint")}><ExternalLink size={14} />{tr("reader:invite.openInSystem")}</button>}
           {canReply && invite.replied && <span className="text-[12px] text-muted">{tr("reader:invite.youReplied", { status: statusLabel(invite.replied) })}</span>}
         </div>
       )}

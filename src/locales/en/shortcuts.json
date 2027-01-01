@@ -22,5 +22,8 @@
   "calendarToday": "Go to today",
   "calendarStep": "Next / previous period",
   "calendarViews": "Day, week, month, list",
-  "spaces": "Mail, calendar, contacts"
+  "spaces": "Mail, calendar, contacts",
+  "calendarNew": "New event",
+  "calendarEdit": "Edit the event",
+  "calendarDelete": "Delete the event"
 }

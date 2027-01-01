@@ -43,11 +43,39 @@ pub struct OutgoingMessage {
     /// Technologie de la signature et du chiffrement.
     #[serde(default)]
     pub technology: SealTech,
-    /// Réponse à une invitation (iMIP, RFC 6047) : objet iCalendar `METHOD:REPLY`, joint en partie `text/calendar` à
-    /// côté du texte. Rempli par le moteur seulement (`invite::prepare`), jamais par l'interface.
+    /// Message d'agenda (iMIP, RFC 6047) : objet iCalendar joint en partie `text/calendar` à côté du texte. Rempli
+    /// par le moteur seulement (réponse à une invitation, invitations de l'organisateur), jamais par l'interface.
     #[serde(skip)]
     #[ts(skip)]
-    pub calendar: Option<String>,
+    pub calendar: Option<CalendarPart>,
+}
+
+/// Partie iCalendar d'un message iMIP : sa méthode (`REQUEST`, `REPLY`, `CANCEL`) et l'objet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarPart {
+    pub method: &'static str,
+    pub ics: String,
+}
+
+impl OutgoingMessage {
+    /// Message iMIP (RFC 6047) : texte pour le lecteur, iCalendar `method` pour son agenda.
+    pub fn imip(
+        from: String,
+        to: Vec<String>,
+        subject: String,
+        body: String,
+        method: &'static str,
+        ics: String,
+    ) -> Self {
+        OutgoingMessage {
+            to,
+            subject,
+            body_text: body,
+            from_email: Some(from),
+            calendar: Some(CalendarPart { method, ics }),
+            ..Default::default()
+        }
+    }
 }
 
 /// Technologie de signature et de chiffrement d'un message.
@@ -315,10 +343,13 @@ fn body(out: &OutgoingMessage) -> Result<Body> {
     if let Some(html) = &out.body_html {
         variants.push(SinglePart::html(html.to_owned()));
     }
-    if let Some(ics) = &out.calendar {
-        let ct = header::ContentType::parse("text/calendar; method=REPLY; charset=utf-8")
-            .map_err(smtp_err)?;
-        variants.push(SinglePart::builder().header(ct).body(ics.clone()));
+    if let Some(part) = &out.calendar {
+        let ct = header::ContentType::parse(&format!(
+            "text/calendar; method={}; charset=utf-8",
+            part.method
+        ))
+        .map_err(smtp_err)?;
+        variants.push(SinglePart::builder().header(ct).body(part.ics.clone()));
     }
     let content = if variants.is_empty() {
         Body::Single(text)

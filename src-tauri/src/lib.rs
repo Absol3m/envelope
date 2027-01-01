@@ -219,6 +219,7 @@ pub fn run() {
             });
             tauri::async_runtime::spawn(scheduled::run(app.handle().clone()));
             tauri::async_runtime::spawn(reminders::run(app.handle().clone()));
+            tauri::async_runtime::spawn(calendar::alarms::run(app.handle().clone()));
             #[cfg(debug_assertions)]
             let no_sync = std::env::var_os("ENVELOPE_NO_SYNC").is_some();
             #[cfg(not(debug_assertions))]
@@ -355,10 +356,13 @@ pub fn run() {
             calendar::commands::calendars,
             calendar::commands::create_calendar,
             calendar::commands::update_calendar,
+            calendar::commands::create_event,
+            calendar::commands::update_event,
+            calendar::commands::delete_event,
+            calendar::commands::respond_to_event,
             calendar::commands::delete_calendar,
             calendar::commands::calendar_occurrences,
             calendar::commands::event_detail,
-            calendar::commands::delete_events,
             calendar::commands::import_ics,
             calendar::commands::export_ics,
             address_book::commands::sync_accounts,
@@ -370,6 +374,7 @@ pub fn run() {
             commands::message_invite,
             commands::reply_to_invite,
             commands::open_invite,
+            commands::add_invite_to_calendar,
             commands::mcp_info,
             #[cfg(desktop)]
             update::check_update,

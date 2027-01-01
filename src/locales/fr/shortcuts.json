@@ -22,5 +22,8 @@
   "calendarToday": "Aller à aujourd'hui",
   "calendarStep": "Période suivante / précédente",
   "calendarViews": "Jour, semaine, mois, liste",
-  "spaces": "Courrier, agenda, contacts"
+  "spaces": "Courrier, agenda, contacts",
+  "calendarNew": "Nouvel événement",
+  "calendarEdit": "Modifier l'événement",
+  "calendarDelete": "Supprimer l'événement"
 }

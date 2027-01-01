@@ -1,11 +1,11 @@
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { ChevronLeft, ChevronRight, Download, Lock, Plus, Upload } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Calendar } from "@/lib/api";
 import { CALENDAR_COLORS, calendarName, useCalendar, weekStart } from "@/lib/calendar";
 import { rangeOf } from "@/lib/calendarLayout";
-import { addDays, addMonths, asDate, nowIn, startOfMonth, systemTimeZone, type Day } from "@/lib/days";
+import { addDays, addMonths, asDate, nowIn, startOfMonth, systemTimeZone, timeZones, type Day } from "@/lib/days";
 import { dtf } from "@/lib/format";
 import { t as tr } from "@/lib/i18n";
 import { useMail } from "@/lib/store";
@@ -118,9 +118,7 @@ function Calendars() {
 function ZonePicker() {
   const { tz, setTz } = useCalendar(useShallow((s) => ({ tz: s.tz, setTz: s.setTz })));
   const system = systemTimeZone();
-  const zones = useMemo(() => {
-    try { return Intl.supportedValuesOf("timeZone"); } catch { return [system]; }
-  }, [system]);
+  const zones = timeZones();
   const chosen = tz === system ? "" : tz;
   return (
     <label className="mt-4 block px-2.5 max-[1100px]:hidden">

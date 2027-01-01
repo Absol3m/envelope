@@ -7,6 +7,6 @@ import type { RepeatFreq } from "./RepeatFreq";
  */
 export type Repeat = { freq: RepeatFreq, interval: number, count: number | null, 
 /**
- * `AAAA-MM-JJ`.
+ * Dernier jour (inclus), `AAAA-MM-JJ`, dans le fuseau de l'événement.
  */
 until: string | null, byDay: Array<RepeatDay>, byMonthDay: Array<number>, };

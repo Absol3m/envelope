@@ -1,7 +1,10 @@
 import { pref } from "./pref";
 import { t } from "./i18n";
-import { atHour } from "./format";
+import { timeText } from "./calendarRepeat";
+import { asDate } from "./days";
+import { atHour, dtf } from "./format";
 
+import type { AlarmNotice } from "./bindings/AlarmNotice";
 import type { SyncedPayload } from "./bindings/SyncedPayload";
 
 /** Événement de synchro (aperçus de nouveaux messages : contenu non fiable, texte brut) : généré depuis Rust. */
@@ -104,6 +107,28 @@ export async function notifyNewMail(p: SyncedPayload, prefs: NotifyPrefs, locked
   if (scope === "none" || document.hasFocus()) return;
   const msg = notificationText(inScope(p, scope), locked);
   if (!msg) return;
+  try {
+    await sendNative(msg);
+  } catch (e) {
+    console.warn("notification impossible :", e); // sans conséquence pour l'utilisateur
+  }
+}
+
+/** Texte du rappel d'un événement (heures murales de cet ordinateur) ; verrouillé : ni titre ni lieu. */
+export function alarmMessage(n: AlarmNotice): { title: string; body: string } {
+  const when = n.allDay
+    ? t("notify:eventAllDay", { date: dtf({ weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(asDate(n.start)) })
+    : t("notify:eventAt", { time: timeText(n.start) });
+  if (n.summary === null) return { title: "Envelope", body: t("notify:eventReminder") };
+  return { title: clip(n.summary || t("calendar:noTitle"), 80), body: clip(n.location ? `${when} · ${n.location}` : when, 140) };
+}
+
+/** Rappel d'un événement : notification du système (même application au premier plan, où elle s'ajoute à un
+ *  message dans la fenêtre), selon la pause et les heures calmes. */
+export async function notifyAlarm(n: AlarmNotice, prefs: NotifyPrefs, inApp: (text: string) => void) {
+  if (notifyScope(prefs) === "none") return;
+  const msg = alarmMessage(n);
+  if (document.hasFocus()) inApp(`${msg.title} — ${msg.body}`);
   try {
     await sendNative(msg);
   } catch (e) {

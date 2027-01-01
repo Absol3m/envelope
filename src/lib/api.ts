@@ -72,6 +72,16 @@ export type { EventDetail } from "./bindings/EventDetail";
 export type { IcsImport } from "./bindings/IcsImport";
 export type { Repeat } from "./bindings/Repeat";
 export type { Weekday } from "./bindings/Weekday";
+export type { RepeatDay } from "./bindings/RepeatDay";
+export type { RepeatFreq } from "./bindings/RepeatFreq";
+export type { Alarm } from "./bindings/Alarm";
+export type { EditScope } from "./bindings/EditScope";
+export type { EventDraft } from "./bindings/EventDraft";
+export type { CalendarChanges } from "./bindings/CalendarChanges";
+export type { InviteTexts } from "./bindings/InviteTexts";
+export type { Person } from "./bindings/Person";
+export type { Attendee } from "./bindings/Attendee";
+export type { MailText } from "./bindings/MailText";
 export type { SyncKind } from "./bindings/SyncKind";
 export type { ReminderKind } from "./bindings/ReminderKind";
 export type { Rule } from "./bindings/Rule";
@@ -106,6 +116,11 @@ import type { Calendar } from "./bindings/Calendar";
 import type { EventOccurrence } from "./bindings/EventOccurrence";
 import type { EventDetail } from "./bindings/EventDetail";
 import type { IcsImport } from "./bindings/IcsImport";
+import type { EditScope } from "./bindings/EditScope";
+import type { EventDraft } from "./bindings/EventDraft";
+import type { CalendarChanges } from "./bindings/CalendarChanges";
+import type { InviteTexts } from "./bindings/InviteTexts";
+import type { MailText } from "./bindings/MailText";
 import type { Detected } from "./bindings/Detected";
 import type { DiskEncryption } from "./bindings/DiskEncryption";
 import type { DraftData } from "./bindings/DraftData";
@@ -253,11 +268,14 @@ export interface Backend {
   /** Images `cid:` du message : identifiant de contenu → URL (protocole `attachment://`). */
   inlineImages(messageId: number): Promise<Record<string, string>>;
   /** Invitation d'agenda jointe au message (iMIP), ou `null`. */
-  messageInvite(messageId: number): Promise<Invite | null>;
+  /** `tz` : fuseau d'affichage des conflits avec l'agenda. */
+  messageInvite(messageId: number, tz: string): Promise<Invite | null>;
   /** Répond à l'organisateur (objet et texte dans la langue de l'interface) ; la réponse est notée. */
   replyToInvite(messageId: number, reply: InviteReply, subject: string, body: string): Promise<void>;
   /** Ouvre l'invitation dans l'agenda du système. */
   openInvite(messageId: number): Promise<void>;
+  /** Ajoute l'événement joint à l'agenda d'Envelope ; rend l'événement. */
+  addInviteToCalendar(messageId: number): Promise<number>;
   // Carnet de contacts
   addressBooks(): Promise<AddressBook[]>;
   createAddressBook(name: string): Promise<number>;
@@ -301,14 +319,21 @@ export interface Backend {
   syncContacts(id: string | null): Promise<void>;
   calendars(): Promise<Calendar[]>;
   createCalendar(name: string, color: string): Promise<number>;
-  /** Nom (agenda local seulement), couleur (`#rrggbb`), visibilité ; `null` : inchangé. */
-  updateCalendar(id: number, name: string | null, color: string | null, visible: boolean | null): Promise<void>;
+  /** Nom (agenda local seulement), couleur (`#rrggbb`), visibilité ; absent : inchangé. */
+  updateCalendar(id: number, changes: CalendarChanges): Promise<void>;
   deleteCalendar(id: number): Promise<void>;
   /** Occurrences des agendas visibles du jour `from` au jour `to` (exclu, `AAAA-MM-JJ`), en heure murale du fuseau
    *  `tz` (nom IANA) : répétitions, exceptions et fuseaux sont calculés par le moteur. */
   calendarOccurrences(from: string, to: string, tz: string): Promise<EventOccurrence[]>;
   eventDetail(id: number, comp: number): Promise<EventDetail>;
-  deleteEvents(ids: number[]): Promise<void>;
+  /** Heures du brouillon dans le fuseau d'affichage `tz` ; rend l'identifiant de l'événement. */
+  createEvent(draft: EventDraft, tz: string, texts: InviteTexts): Promise<number>;
+  /** Modifie l'occurrence `rid` (`null` : tout l'événement) selon `scope` ; rend l'événement qui la porte désormais
+   *  (nouvelle série pour « celle-ci et les suivantes »). */
+  updateEvent(id: number, rid: string | null, scope: EditScope, draft: EventDraft, tz: string, texts: InviteTexts): Promise<number>;
+  deleteEvent(id: number, rid: string | null, scope: EditScope, texts: InviteTexts): Promise<void>;
+  /** Répond à une invitation enregistrée dans l'agenda (toute la série). */
+  respondToEvent(id: number, reply: InviteReply, text: MailText): Promise<void>;
   /** Sélecteur natif puis import d'un `.ics` (`null` : annulé). */
   importIcs(calendarId: number): Promise<IcsImport | null>;
   /** « Enregistrer sous » puis export de l'agenda ; nombre d'événements, `null` si annulé. */
@@ -482,17 +507,21 @@ export const tauriBackend: Backend = {
   syncContacts: (id) => invoke("sync_contacts", { id }),
   calendars: () => invoke("calendars"),
   createCalendar: (name, color) => invoke("create_calendar", { name, color }),
-  updateCalendar: (id, name, color, visible) => invoke("update_calendar", { id, name, color, visible }),
+  updateCalendar: (id, changes) => invoke("update_calendar", { id, changes }),
   deleteCalendar: (id) => invoke("delete_calendar", { id }),
   calendarOccurrences: (from, to, tz) => invoke("calendar_occurrences", { from, to, tz }),
   eventDetail: (id, comp) => invoke("event_detail", { id, comp }),
-  deleteEvents: (ids) => invoke("delete_events", { ids }),
+  createEvent: (draft, tz, texts) => invoke("create_event", { draft, tz, texts }),
+  updateEvent: (id, rid, scope, draft, tz, texts) => invoke("update_event", { id, rid, scope, draft, tz, texts }),
+  deleteEvent: (id, rid, scope, texts) => invoke("delete_event", { id, rid, scope, texts }),
+  respondToEvent: (id, reply, text) => invoke("respond_to_event", { id, reply, text }),
   importIcs: (calendarId) => invoke("import_ics", { calendarId }),
   exportIcs: (calendarId, defaultName) => invoke("export_ics", { calendarId, defaultName }),
   contactPhotoSrc: (c) => (c.hasPhoto ? `${convertFileSrc(String(c.id), "contact-photo")}?v=${encodeURIComponent(c.updatedAt)}` : null),
-  messageInvite: (messageId) => invoke("message_invite", { messageId }),
+  messageInvite: (messageId, tz) => invoke("message_invite", { messageId, tz }),
   replyToInvite: (messageId, reply, subject, body) => invoke("reply_to_invite", { messageId, reply, subject, body }),
   openInvite: (messageId) => invoke("open_invite", { messageId }),
+  addInviteToCalendar: (messageId) => invoke("add_invite_to_calendar", { messageId }),
   downloadMessage: (messageId) => invoke("download_message", { messageId }),
   pgpListKeys: () => invoke("pgp_list_keys"),
   pgpImportKey: (armored) => invoke("pgp_import_key", { armored }),

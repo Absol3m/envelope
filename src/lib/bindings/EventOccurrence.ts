@@ -15,4 +15,12 @@ start: string,
 /**
  * Exclue, même format que `start`.
  */
-end: string, allDay: boolean, recurring: boolean, cancelled: boolean, };
+end: string, allDay: boolean, recurring: boolean, cancelled: boolean, 
+/**
+ * Origine de l'occurrence dans sa série (`RECURRENCE-ID`) : à rendre pour la modifier ou la supprimer seule.
+ */
+rid: string | null, 
+/**
+ * Invitation reçue (organisée par quelqu'un d'autre) : ses heures ne se changent pas ici.
+ */
+invited: boolean, };
