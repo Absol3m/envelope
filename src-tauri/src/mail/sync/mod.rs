@@ -218,6 +218,9 @@ impl Ctx {
             // Les prioritaires d'abord : ils doivent tenir dans les `MAX_FRESH` aperçus quand seuls eux notifient.
             fresh.sort_by_key(|f| !f.priority);
         }
+        if new_messages > 0 {
+            self.file_invites();
+        }
         self.set_status(SyncStatus::Idle, None).await;
         // Application verrouillée : ni expéditeur ni objet dans l'événement (le nombre suffit à une notification).
         let locked = self
@@ -239,6 +242,24 @@ impl Ctx {
             },
         );
         Ok(())
+    }
+
+    /// Invitations arrivées rangées dans l'agenda sans attendre leur lecture, comme le font Calendrier d'Apple ou
+    /// Outlook ; une réponse reportée dans un agenda synchronisé part au serveur.
+    /// (En tâche de fond : la fin de passe et ses notifications n'attendent pas.)
+    fn file_invites(&self) {
+        let (app, account_id) = (self.app.clone(), self.account_id.clone());
+        tauri::async_runtime::spawn(async move {
+            let state = app.state::<crate::AppState>();
+            match crate::invite::file_new(&crate::invite::Store::of(&state), &account_id).await {
+                Ok(0) => {}
+                Ok(_) => {
+                    let _ = app.emit(crate::calendar::sync::CHANGED_EVENT, ());
+                    crate::sync_accounts::push_pending(&app);
+                }
+                Err(e) => tracing::warn!("invitations: {e}"),
+            }
+        });
     }
 
     /// Avancement de l'historique rapatrié, pour l'interface (`more` : il en reste).

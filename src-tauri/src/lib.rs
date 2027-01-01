@@ -225,7 +225,7 @@ pub fn run() {
             #[cfg(not(debug_assertions))]
             let no_sync = false;
             if !no_sync {
-                tauri::async_runtime::spawn(address_book::sync::run(app.handle().clone()));
+                tauri::async_runtime::spawn(sync_accounts::run(app.handle().clone()));
             }
             tauri::async_runtime::spawn(async move {
                 if no_sync {
@@ -365,12 +365,14 @@ pub fn run() {
             calendar::commands::event_detail,
             calendar::commands::import_ics,
             calendar::commands::export_ics,
-            address_book::commands::sync_accounts,
-            address_book::commands::add_dav_account,
-            address_book::commands::add_oauth_sync_account,
-            address_book::commands::add_jmap_sync_account,
-            address_book::commands::remove_sync_account,
-            address_book::commands::sync_contacts,
+            sync_accounts::commands::sync_accounts,
+            sync_accounts::commands::add_dav_account,
+            sync_accounts::commands::add_oauth_sync_account,
+            sync_accounts::commands::add_jmap_sync_account,
+            sync_accounts::commands::add_webcal_account,
+            sync_accounts::commands::remove_sync_account,
+            sync_accounts::commands::set_sync_service,
+            sync_accounts::commands::sync_accounts_now,
             commands::message_invite,
             commands::reply_to_invite,
             commands::open_invite,

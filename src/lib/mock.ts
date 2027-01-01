@@ -7,6 +7,7 @@ import type { FolderRole } from "./bindings/FolderRole";
 import { addDays, dayOf, nowIn, wallAt } from "./days";
 import { demoAddInvite, demoCalendar } from "./mockCalendar";
 import { demoCardAddresses, demoContacts } from "./mockContacts";
+import { demoSyncAccounts } from "./mockSyncAccounts";
 import type { Account, Backend, Invite, ReminderKind, Rule, Detected, DiskEncryption, LockStatus, OutgoingMessage, Template, DetailAttachment, DetailMessage, FolderRow, McpInfo, PgpAcceptanceInfo, PgpKeyInfo, PgpSigningInfo, ShareKind, ShareService, SmimeCertInfo, ThreadDetail, ThreadQuery, ThreadSummary } from "./api";
 import { delay } from "./mockDelay";
 
@@ -438,6 +439,7 @@ export const demoBackend: Backend = {
   },
   ...demoContacts,
   ...demoCalendar,
+  ...demoSyncAccounts,
   oauthStatus: () => delay({ google: false, microsoft: false }, 10),
   setOAuthClient: () => Promise.reject(new Error(t("demo:unavailable"))),
   clearOAuthClient: () => Promise.resolve(),

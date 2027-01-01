@@ -83,6 +83,7 @@ export type { Person } from "./bindings/Person";
 export type { Attendee } from "./bindings/Attendee";
 export type { MailText } from "./bindings/MailText";
 export type { SyncKind } from "./bindings/SyncKind";
+export type { SyncService } from "./bindings/SyncService";
 export type { ReminderKind } from "./bindings/ReminderKind";
 export type { Rule } from "./bindings/Rule";
 export type { SieveState } from "./bindings/SieveState";
@@ -112,6 +113,7 @@ import type { ContactSummary } from "./bindings/ContactSummary";
 import type { GroupSuggestion } from "./bindings/GroupSuggestion";
 import type { VcardImport } from "./bindings/VcardImport";
 import type { SyncAccount } from "./bindings/SyncAccount";
+import type { SyncService } from "./bindings/SyncService";
 import type { Calendar } from "./bindings/Calendar";
 import type { EventOccurrence } from "./bindings/EventOccurrence";
 import type { EventDetail } from "./bindings/EventDetail";
@@ -305,18 +307,22 @@ export interface Backend {
   removeContactPhoto(id: number): Promise<Contact>;
   /** URL de la photo d'une fiche (`null` : pas de photo ; `updatedAt` la change quand la fiche change). */
   contactPhotoSrc(c: { id: number; hasPhoto: boolean; updatedAt: string }): string | null;
-  /** Comptes qui synchronisent des carnets (CardDAV, Google, JMAP, Microsoft). */
+  /** Comptes qui synchronisent carnets et agendas (CalDAV / CardDAV, Google, JMAP, Microsoft, abonnements webcal). */
   syncAccounts(): Promise<SyncAccount[]>;
-  /** Serveur CardDAV : carnets découverts avant l'enregistrement. Sans mot de passe, celui du compte de courrier
-   *  `mailAccountId` est repris. */
-  addDavAccount(url: string, username: string, password: string | null, mailAccountId: string | null): Promise<SyncAccount>;
+  /** Serveur CalDAV / CardDAV : carnets et agendas découverts avant l'enregistrement (`calendarUrl` : adresse CalDAV
+   *  si elle diffère). Sans mot de passe, celui du compte de courrier `mailAccountId` est repris. */
+  addDavAccount(url: string, calendarUrl: string | null, username: string, password: string | null, mailAccountId: string | null): Promise<SyncAccount>;
   /** Google ou Microsoft : autorisation dans le navigateur. */
   addOauthSyncAccount(kind: "google" | "graph"): Promise<SyncAccount>;
-  /** Contacts d'un compte de courrier JMAP. */
+  /** Contacts et agendas d'un compte de courrier JMAP. */
   addJmapSyncAccount(mailAccountId: string): Promise<SyncAccount>;
+  /** Abonnement à un agenda publié (webcal:// ou https://), en lecture seule ; lu une première fois avant l'ajout. */
+  addWebcalAccount(url: string): Promise<SyncAccount>;
   removeSyncAccount(id: string): Promise<void>;
-  /** Lance la synchro (d'un compte, ou de tous) ; l'événement `contacts:changed` en annonce la fin. */
-  syncContacts(id: string | null): Promise<void>;
+  /** Synchronise (ou non) les carnets ou les agendas du compte ; arrêter retire ceux de cet appareil. */
+  setSyncService(id: string, service: SyncService, on: boolean): Promise<void>;
+  /** Synchronise maintenant (un compte, ou tous) ; rend à la fin, le résultat est noté sur le compte. */
+  syncAccountsNow(id: string | null): Promise<void>;
   calendars(): Promise<Calendar[]>;
   createCalendar(name: string, color: string): Promise<number>;
   /** Nom (agenda local seulement), couleur (`#rrggbb`), visibilité ; absent : inchangé. */
@@ -500,11 +506,13 @@ export const tauriBackend: Backend = {
   pickContactPhoto: (id) => invoke("pick_contact_photo", { id }),
   removeContactPhoto: (id) => invoke("remove_contact_photo", { id }),
   syncAccounts: () => invoke("sync_accounts"),
-  addDavAccount: (url, username, password, mailAccountId) => invoke("add_dav_account", { url, username, password, mailAccountId }),
+  addDavAccount: (url, calendarUrl, username, password, mailAccountId) => invoke("add_dav_account", { url, calendarUrl, username, password, mailAccountId }),
   addOauthSyncAccount: (kind) => invoke("add_oauth_sync_account", { kind }),
   addJmapSyncAccount: (mailAccountId) => invoke("add_jmap_sync_account", { mailAccountId }),
+  addWebcalAccount: (url) => invoke("add_webcal_account", { url }),
   removeSyncAccount: (id) => invoke("remove_sync_account", { id }),
-  syncContacts: (id) => invoke("sync_contacts", { id }),
+  setSyncService: (id, service, on) => invoke("set_sync_service", { id, service, on }),
+  syncAccountsNow: (id) => invoke("sync_accounts_now", { id }),
   calendars: () => invoke("calendars"),
   createCalendar: (name, color) => invoke("create_calendar", { name, color }),
   updateCalendar: (id, changes) => invoke("update_calendar", { id, changes }),

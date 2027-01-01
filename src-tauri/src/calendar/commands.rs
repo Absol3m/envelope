@@ -14,6 +14,7 @@ use crate::error::{AppError, Result};
 use crate::invite::Reply;
 use crate::mail::account;
 use crate::mail::smtp::OutgoingMessage;
+use crate::sync_accounts::then_push;
 use crate::{picks, AppState};
 
 fn date(text: &str) -> Result<NaiveDate> {
@@ -154,7 +155,10 @@ pub async fn create_event(
 ) -> Result<i64> {
     let mine = account::addresses(&state.db).await?;
     check_organizer(&draft, &mine)?;
-    let (id, notices) = super::create_event(&state.db, &draft, &tz, &mine).await?;
+    let (id, notices) = then_push(
+        &app,
+        super::create_event(&state.db, &draft, &tz, &mine).await,
+    )?;
     send_notices(&app, notices, texts);
     Ok(id)
 }
@@ -175,8 +179,10 @@ pub async fn update_event(
 ) -> Result<i64> {
     let mine = account::addresses(&state.db).await?;
     check_organizer(&draft, &mine)?;
-    let (out, notices) =
-        super::update_event(&state.db, id, rid.as_deref(), scope, &draft, &tz, &mine).await?;
+    let (out, notices) = then_push(
+        &app,
+        super::update_event(&state.db, id, rid.as_deref(), scope, &draft, &tz, &mine).await,
+    )?;
     send_notices(&app, notices, texts);
     Ok(out)
 }
@@ -191,7 +197,10 @@ pub async fn delete_event(
     texts: InviteTexts,
 ) -> Result<()> {
     let mine = account::addresses(&state.db).await?;
-    let notices = super::delete_event(&state.db, id, rid.as_deref(), scope, &mine).await?;
+    let notices = then_push(
+        &app,
+        super::delete_event(&state.db, id, rid.as_deref(), scope, &mine).await,
+    )?;
     send_notices(&app, notices, texts);
     Ok(())
 }
@@ -207,7 +216,15 @@ pub async fn respond_to_event(
     text: MailText,
 ) -> Result<()> {
     let accounts = account::list(&state.db).await?;
-    let r = super::rsvp(&state.db, id, reply, &accounts).await?;
+    let mine = account::addresses(&state.db).await?;
+    let r = super::rsvp(&state.db, id, reply, &accounts, &mine).await?;
+    // Agenda dont le serveur transmet la réponse : elle part avec la synchro de l'événement.
+    if r.by_server {
+        return then_push(
+            &app,
+            super::set_own_reply(&state.db, id, &r.me, reply).await,
+        );
+    }
     let message = OutgoingMessage::imip(
         r.me.clone(),
         vec![r.organizer],
@@ -217,7 +234,7 @@ pub async fn respond_to_event(
         r.ics,
     );
     crate::commands::deliver(&app, &state, &r.account_id, &message, None).await?;
-    crate::invite::note_reply(
+    let noted = crate::invite::note_reply(
         &state.db,
         &r.account_id,
         &r.uid,
@@ -226,7 +243,8 @@ pub async fn respond_to_event(
         &r.me,
         reply,
     )
-    .await
+    .await;
+    then_push(&app, noted)
 }
 
 /// Choisit un fichier `.ics` et en importe les événements dans l'agenda. `None` si l'utilisateur annule.
@@ -256,7 +274,7 @@ pub async fn import_ics(
     else {
         return Ok(None);
     };
-    super::import(&state.db, calendar_id, &text).await.map(Some)
+    then_push(&app, super::import(&state.db, calendar_id, &text).await).map(Some)
 }
 
 /// Enregistre tout l'agenda dans un fichier `.ics`. Renvoie le nombre d'événements écrits, `None` si l'utilisateur

@@ -5,4 +5,16 @@ export type SyncAccount = { id: string, kind: SyncKind, label: string, url: stri
 /**
  * Dernière erreur, codée (`describeStored` côté interface).
  */
-syncError: string | null, };
+syncError: string | null, 
+/**
+ * Synchronise les carnets.
+ */
+contacts: boolean, 
+/**
+ * Synchronise les agendas.
+ */
+calendars: boolean, 
+/**
+ * Adresse de départ CalDAV, si elle diffère de `url`.
+ */
+calendarUrl: string | null, };

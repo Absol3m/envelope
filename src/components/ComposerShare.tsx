@@ -9,7 +9,7 @@ import { t as tr } from "@/lib/i18n";
 import { SHARE_NAMES } from "@/lib/share";
 import { useMail } from "@/lib/store";
 import { cn, errText } from "@/lib/utils";
-import { IconButton, menuContentCls, menuItemCls } from "./ui/primitives";
+import { IconButton, menuContentCls, menuItemCls, menuSeparatorCls } from "./ui/primitives";
 
 type Upload = ShareProgress & { uploadId: string; service: string };
 
@@ -68,7 +68,7 @@ export function ShareButton({ onPick }: { onPick: (s: ShareService) => void }) {
             </Dropdown.Item>
           ))}
           {services?.length === 0 && <div className="px-2.5 py-1.5 text-muted">{tr("composer:share.none")}</div>}
-          <Dropdown.Separator className="my-1 h-px bg-border" />
+          <Dropdown.Separator className={menuSeparatorCls} />
           <Dropdown.Item onSelect={() => openSettings("accounts")} className={menuItemCls}>{tr("composer:share.manage")}</Dropdown.Item>
         </Dropdown.Content>
       </Dropdown.Portal>

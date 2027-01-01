@@ -11,6 +11,7 @@ import { dtf } from "@/lib/format";
 import { t as tr } from "@/lib/i18n";
 import { dragRegion, isEditable } from "@/lib/platform";
 import { useModuleKeys } from "@/hooks/useModuleKeys";
+import { useSyncAccounts } from "@/lib/syncAccounts";
 import { cn } from "@/lib/utils";
 import { Segmented } from "../ui/controls";
 import { btnGhost, IconButton, Spinner } from "../ui/primitives";
@@ -37,7 +38,7 @@ function Dot({ calendarId, className }: { calendarId: number; className: string 
 /** Espace « Agenda » : vue (jour, semaine, mois, liste) et, à droite, l'événement choisi. */
 export function CalendarView() {
   const { view, selected, editing, asking } = useCalendar(useShallow((s) => ({ view: s.view, selected: s.selected, editing: !!s.editing, asking: !!s.scopeQuestion })));
-  useEffect(() => { void useCalendar.getState().refresh(); }, []);
+  useEffect(() => { void useCalendar.getState().refresh(); void useSyncAccounts.getState().refresh(); }, []);
   useCalendarShortcuts();
   return (
     <div className="col-span-2 col-start-2 row-span-2 row-start-1 flex min-h-0 bg-bg">
@@ -58,7 +59,7 @@ export function CalendarView() {
 function useCalendarShortcuts() {
   useModuleKeys("calendar", (e) => {
     const s = useCalendar.getState();
-    if (s.scopeQuestion || s.editing) return; // l'éditeur et la question ont leurs propres touches
+    if (s.scopeQuestion || s.editing || useSyncAccounts.getState().adding) return; // l'éditeur et les dialogues ont leurs propres touches
     if (isEditable(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
     const views: Record<string, View> = { d: "day", w: "week", m: "month", l: "list" };
     if (e.key === "Escape" && s.selected) { void s.select(null); return; }

@@ -8,7 +8,7 @@ import { applyTemplate, htmlToPlain, knownAlias, scheduleOptions, senderOptions,
 import { fileSize } from "@/lib/format";
 import { useMail } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import { btnPrimary, IconButton, Kbd } from "./ui/primitives";
+import { btnPrimary, IconButton, Kbd, menuSeparatorCls } from "./ui/primitives";
 import { SealNotice } from "./ComposerSeal";
 import { ShareButton, ShareUploads, useShareUploads } from "./ComposerShare";
 import { RecipientField } from "./RecipientField";
@@ -198,7 +198,7 @@ export function Composer() {
                   <button type="button" aria-label={tr("composer:deleteTemplate", { name: t.name })} onClick={(e) => { e.stopPropagation(); removeTemplate(t); }} className="press hidden rounded p-0.5 text-muted hover:bg-active hover:text-danger group-data-[highlighted]/tpl:block"><X size={12} /></button>
                 </Dropdown.Item>
               ))}
-              <Dropdown.Separator className="my-1 h-px bg-border" />
+              <Dropdown.Separator className={menuSeparatorCls} />
               <Dropdown.Item onSelect={() => void saveAsTemplate()} className="cursor-default rounded-lg px-2.5 py-1.5 outline-none data-[highlighted]:bg-hover">{tr("composer:saveTemplate")}</Dropdown.Item>
             </Dropdown.Content>
           </Dropdown.Portal>

@@ -1522,14 +1522,19 @@ mod tests {
 
 // ---------- Invitations d'agenda (iMIP) ----------
 
-/// Invitation d'agenda jointe au message, s'il y en a une.
+/// Invitation d'agenda jointe au message, s'il y en a une ; rangée dans un agenda synchronisé, elle part au serveur.
 #[tauri::command]
 pub async fn message_invite(
+    app: AppHandle,
     state: State<'_, AppState>,
     message_id: i64,
     tz: String,
 ) -> Result<Option<crate::invite::Invite>> {
-    crate::invite::for_message(&state, message_id, &tz).await
+    let invite = crate::invite::for_message(&state, message_id, &tz).await?;
+    if invite.as_ref().is_some_and(|i| i.event_id.is_some()) {
+        crate::sync_accounts::push_pending(&app);
+    }
+    Ok(invite)
 }
 
 /// Répond à l'invitation du message (objet et texte rédigés par l'interface, dans sa langue), puis note la réponse.
@@ -1543,6 +1548,10 @@ pub async fn reply_to_invite(
     body: String,
 ) -> Result<()> {
     let prepared = crate::invite::prepare(&state, message_id, reply, subject, body).await?;
+    if crate::invite::reply_by_server(&state.db, &prepared).await? {
+        crate::sync_accounts::push_pending(&app);
+        return Ok(());
+    }
     deliver(&app, &state, &prepared.account.id, &prepared.message, None).await?;
     crate::invite::record(&state.db, &prepared).await
 }

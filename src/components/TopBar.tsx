@@ -8,7 +8,7 @@ import { dragRegion } from "@/lib/platform";
 import { actionView, useMail, visibleThreads } from "@/lib/store";
 import { DESTINATIONS, destinationsFor, isPurgeView } from "@/lib/views";
 import { SearchBox } from "./SearchBox";
-import { IconButton, menuItemCls } from "./ui/primitives";
+import { IconButton, menuItemCls, menuSeparatorCls } from "./ui/primitives";
 import { t } from "@/lib/i18n";
 
 
@@ -46,12 +46,12 @@ export function TopBar() {
               <Dropdown.Content align="start" sideOffset={8} className="anim-fade-in z-[70] min-w-[260px] rounded-xl border border-border bg-elevated p-1 text-[13px] shadow-pop">
                 <div className="px-2.5 py-1 text-[11px] text-faint">{t("topbar:snoozeUntil")}</div>
                 {scheduleOptions(new Date()).map((o) => <Dropdown.Item key={o.label} onSelect={() => remind(summary.id, "snooze", o.at.getTime())} className={menuItemCls}>{o.label}</Dropdown.Item>)}
-                <Dropdown.Separator className="my-1 h-px bg-border" />
+                <Dropdown.Separator className={menuSeparatorCls} />
                 <div className="px-2.5 py-1 text-[11px] text-faint">{t("topbar:followUp")}</div>
                 {followupOptions(new Date()).map((o) => <Dropdown.Item key={o.label} onSelect={() => remind(summary.id, "followup", o.at.getTime())} className={menuItemCls}>{o.label}</Dropdown.Item>)}
                 {summary.reminderKind && (
                   <>
-                    <Dropdown.Separator className="my-1 h-px bg-border" />
+                    <Dropdown.Separator className={menuSeparatorCls} />
                     <Dropdown.Item onSelect={() => clearReminder(summary.id)} className={menuItemCls}>{t("topbar:cancelReminder")}</Dropdown.Item>
                   </>
                 )}

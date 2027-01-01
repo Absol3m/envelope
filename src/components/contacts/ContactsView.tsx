@@ -9,18 +9,18 @@ import { birthday } from "@/lib/format";
 import { t as tr } from "@/lib/i18n";
 import { dragRegion, isEditable } from "@/lib/platform";
 import { useMail } from "@/lib/store";
+import { useSyncAccounts } from "@/lib/syncAccounts";
 import { useModuleKeys } from "@/hooks/useModuleKeys";
 import { cn, openExternal } from "@/lib/utils";
 import { Avatar, btnGhost, DetailRow, btnPrimary, IconButton, inputCls, menuContentCls, menuItemCls, Spinner } from "../ui/primitives";
 
 const ContactEditor = lazy(() => import("./ContactEditor").then((m) => ({ default: m.ContactEditor })));
 const DuplicatesDialog = lazy(() => import("./DuplicatesDialog").then((m) => ({ default: m.DuplicatesDialog })));
-const AddAccountDialog = lazy(() => import("./AddAccountDialog").then((m) => ({ default: m.AddAccountDialog })));
 
 /** Espace « Contacts » : liste à gauche, fiche (ou modification) à droite. Occupe les deux colonnes du courrier. */
 export function ContactsView() {
-  const { editing, duplicatesOpen, addAccountOpen } = useContacts(useShallow((s) => ({ editing: s.editing, duplicatesOpen: s.duplicatesOpen, addAccountOpen: s.addAccountOpen })));
-  useEffect(() => { void useContacts.getState().refresh(); }, []);
+  const { editing, duplicatesOpen } = useContacts(useShallow((s) => ({ editing: s.editing, duplicatesOpen: s.duplicatesOpen })));
+  useEffect(() => { void useContacts.getState().refresh(); void useSyncAccounts.getState().refresh(); }, []);
   useContactShortcuts();
   return (
     <div className="col-span-2 col-start-2 row-span-2 row-start-1 grid min-h-0 grid-cols-[minmax(320px,380px)_minmax(0,1fr)] max-[1100px]:grid-cols-[minmax(280px,340px)_minmax(0,1fr)]">
@@ -29,7 +29,6 @@ export function ContactsView() {
         {editing ? <Suspense fallback={null}><ContactEditor key={editing.id ?? "new"} draft={editing} /></Suspense> : <ContactPane />}
       </section>
       {duplicatesOpen && <Suspense fallback={null}><DuplicatesDialog /></Suspense>}
-      {addAccountOpen && <Suspense fallback={null}><AddAccountDialog /></Suspense>}
     </div>
   );
 }
@@ -38,8 +37,9 @@ export function ContactsView() {
 function useContactShortcuts() {
   useModuleKeys("contacts", (e) => {
     const s = useContacts.getState();
-    if (e.key === "Escape" && !s.duplicatesOpen && !s.addAccountOpen) { if (s.editing) s.cancelEdit(); else void s.select(null); return; }
-    if (isEditable(e.target) || e.metaKey || e.ctrlKey || e.altKey || s.editing || s.duplicatesOpen || s.addAccountOpen) return;
+    const adding = useSyncAccounts.getState().adding !== null;
+    if (e.key === "Escape" && !s.duplicatesOpen && !adding) { if (s.editing) s.cancelEdit(); else void s.select(null); return; }
+    if (isEditable(e.target) || e.metaKey || e.ctrlKey || e.altKey || s.editing || s.duplicatesOpen || adding) return;
     const move = (d: number) => {
       const i = s.list.findIndex((c) => c.id === s.selectedId);
       const next = s.list[Math.min(s.list.length - 1, Math.max(0, i + d))];

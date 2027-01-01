@@ -154,6 +154,8 @@
     "conference": "Design conference",
     "dentist": "Dentist",
     "birthday": "Sophie's birthday",
-    "yoga": "Yoga"
+    "yoga": "Yoga",
+    "remoteCalendar": "Calendar",
+    "subscription": "Calendar from {{host}}"
   }
 }

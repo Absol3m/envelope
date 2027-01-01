@@ -523,16 +523,18 @@ pub async fn create_jmap(
 /// Identifiant du compte spécial « Sur cet ordinateur » (dossiers locaux, sans serveur).
 pub const LOCAL_ID: &str = "local";
 
-/// Comptes de messagerie (le compte local n'est pas un compte : ni synchro, ni envoi, ni suppression).
-/// Nos adresses (comptes et alias), en minuscules : de quoi reconnaître un événement qu'on organise.
+/// Nos adresses (comptes, alias et adresses d'agenda des comptes de synchro), en minuscules : de quoi reconnaître
+/// un événement qu'on organise.
 pub async fn addresses(pool: &SqlitePool) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(
-        "SELECT lower(email) FROM accounts UNION SELECT lower(email) FROM identities",
+        "SELECT lower(email) FROM accounts UNION SELECT lower(email) FROM identities \
+         UNION SELECT lower(j.value) FROM sync_accounts s, json_each(s.addresses) j WHERE s.addresses IS NOT NULL",
     )
     .fetch_all(pool)
     .await?)
 }
 
+/// Comptes de messagerie (le compte local n'est pas un compte : ni synchro, ni envoi, ni suppression).
 pub async fn list(pool: &SqlitePool) -> Result<Vec<Account>> {
     let mut accounts: Vec<Account> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {ACCOUNT_COLUMNS} FROM accounts WHERE provider <> 'local' ORDER BY created_at"

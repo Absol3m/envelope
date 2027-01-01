@@ -671,17 +671,45 @@ pub fn merge(objects: &[ICalendar]) -> ICalendar {
 
 /// Tous les objets d'un fichier (plusieurs `VCALENDAR` possibles), au plus `max`.
 pub fn parse_file(text: &str, max: usize) -> Vec<(String, ICalendar)> {
+    parse_feed(text, max).objects
+}
+
+/// Fichier lu : ses objets, et ce que son premier `VCALENDAR` dit de lui-même (agenda publié).
+pub struct Feed {
+    pub objects: Vec<(String, ICalendar)>,
+    /// `X-WR-CALNAME`.
+    pub name: Option<String>,
+    /// `X-APPLE-CALENDAR-COLOR`.
+    pub color: Option<String>,
+}
+
+pub fn parse_feed(text: &str, max: usize) -> Feed {
     let mut parser = calcard::Parser::new(text);
-    let mut out = Vec::new();
-    while out.len() < max {
+    let mut feed = Feed {
+        objects: Vec::new(),
+        name: None,
+        color: None,
+    };
+    let mut first = true;
+    while feed.objects.len() < max {
         match parser.entry() {
-            calcard::Entry::ICalendar(cal) => out.extend(split(&cal)),
+            calcard::Entry::ICalendar(cal) => {
+                if std::mem::take(&mut first) {
+                    let root = &cal.components[0];
+                    let x = |name: &str| {
+                        crate::invite::text(root, ICalendarProperty::Other(name.to_string()))
+                    };
+                    feed.name = x("X-WR-CALNAME");
+                    feed.color = x("X-APPLE-CALENDAR-COLOR");
+                }
+                feed.objects.extend(split(&cal));
+            }
             calcard::Entry::Eof => break,
             _ => {}
         }
     }
-    out.truncate(max);
-    out
+    feed.objects.truncate(max);
+    feed
 }
 
 #[cfg(test)]

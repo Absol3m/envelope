@@ -10,16 +10,9 @@ use super::{
     IMPORT_MAX_BYTES,
 };
 use crate::error::{AppError, Result};
-use crate::sync_accounts::{self, Kind, SyncAccount};
 use crate::{picks, AppState};
 
-/// Écriture réussie : ce qui a changé dans un carnet distant part au serveur.
-fn then_push<T>(app: &AppHandle, r: Result<T>) -> Result<T> {
-    if r.is_ok() {
-        super::sync::push_pending(app);
-    }
-    r
-}
+use crate::sync_accounts::then_push;
 
 #[tauri::command]
 pub async fn address_books(state: State<'_, AppState>) -> Result<Vec<AddressBook>> {
@@ -206,112 +199,4 @@ pub async fn remove_contact_photo(
     id: i64,
 ) -> Result<Contact> {
     then_push(&app, super::set_photo(&state.db, id, None).await)
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Comptes de synchronisation
-
-#[tauri::command]
-pub async fn sync_accounts(state: State<'_, AppState>) -> Result<Vec<SyncAccount>> {
-    sync_accounts::list(&state.db).await
-}
-
-/// Serveur CardDAV avec identifiant et mot de passe : les carnets sont découverts avant l'enregistrement (adresse ou
-/// identifiants faux : rien n'est gardé). Le mot de passe va au trousseau du système, ou celui d'un compte de courrier
-/// est repris (`mail_account_id` : même hébergeur, mêmes identifiants).
-#[tauri::command]
-pub async fn add_dav_account(
-    state: State<'_, AppState>,
-    url: String,
-    username: String,
-    password: Option<String>,
-    mail_account_id: Option<String>,
-) -> Result<SyncAccount> {
-    let url = normalize_url(&url)?;
-    let username = username.trim().to_string();
-    let mut a = sync_accounts::new(Kind::Dav, String::new());
-    a.username = Some(username.clone());
-    // Mot de passe saisi (gardé dans le trousseau), ou repris du compte de courrier (rien de copié).
-    let (auth, secret) = match (password, mail_account_id) {
-        (Some(password), _) => (
-            crate::dav::Auth::Basic {
-                user: username.clone(),
-                password: password.clone(),
-            },
-            Some(crate::mail::secrets::Secret::Password(password)),
-        ),
-        (None, Some(mail)) => {
-            a.mail_account_id = Some(mail);
-            (sync_accounts::auth(&state.db, &a).await?, None)
-        }
-        (None, None) => {
-            return Err(AppError::Invalid(msg!(
-                "sync.password",
-                "a password is required"
-            )));
-        }
-    };
-    let (client, _) = super::sync::carddav::discover(&url, &auth).await?;
-    let host = client.base_url.host().unwrap_or_default().to_string();
-    a.label = format!("{username} ({host})");
-    a.url = Some(client.base_url.to_string());
-    sync_accounts::insert(&state.db, &a, secret).await?;
-    Ok(a)
-}
-
-/// Contacts d'un compte de courrier JMAP (RFC 9610), avec ses identifiants.
-#[tauri::command]
-pub async fn add_jmap_sync_account(
-    state: State<'_, AppState>,
-    mail_account_id: String,
-) -> Result<SyncAccount> {
-    let (mail, client) =
-        crate::mail::jmap::Client::open_account(&state.db, &mail_account_id).await?;
-    if !client.has_contacts() {
-        return Err(AppError::Invalid(msg!(
-            "jmap.no_contacts",
-            "this JMAP server offers no contacts"
-        )));
-    }
-    let mut a = sync_accounts::new(Kind::Jmap, mail.email.clone());
-    a.url = mail.jmap_url.clone();
-    a.mail_account_id = Some(mail_account_id);
-    sync_accounts::insert(&state.db, &a, None).await?;
-    Ok(a)
-}
-
-/// Adresse saisie : `https://` ajouté si absent ; HTTPS exigé (HTTP seulement vers la machine locale).
-fn normalize_url(input: &str) -> Result<String> {
-    let t = input.trim();
-    let full = if t.contains("://") {
-        t.to_string()
-    } else {
-        format!("https://{t}")
-    };
-    crate::tls::secure_url(&full)
-        .map(|u| u.to_string())
-        .ok_or_else(|| crate::dav::insecure(t))
-}
-
-/// Google ou Microsoft : autorisation dans le navigateur, jetons propres aux contacts et à l'agenda.
-#[tauri::command]
-pub async fn add_oauth_sync_account(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    kind: Kind,
-) -> Result<SyncAccount> {
-    let (a, secret) = sync_accounts::authorize(kind, crate::commands::browser(&app)).await?;
-    sync_accounts::insert(&state.db, &a, Some(secret)).await?;
-    Ok(a)
-}
-
-#[tauri::command]
-pub async fn remove_sync_account(state: State<'_, AppState>, id: String) -> Result<()> {
-    sync_accounts::remove(&state.db, &id).await
-}
-
-/// Synchronise maintenant ce compte (tous si `id` est absent) ; rend à la fin (le résultat est noté sur le compte).
-#[tauri::command]
-pub async fn sync_contacts(app: AppHandle, id: Option<String>) -> Result<()> {
-    super::sync::sync_now(&app, id).await
 }

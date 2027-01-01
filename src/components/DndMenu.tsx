@@ -6,7 +6,7 @@ import { t } from "@/lib/i18n";
 import { dndUntil, inQuietHours, nextMorning, type NotifyPrefs } from "@/lib/notify";
 import { useShallow } from "zustand/react/shallow";
 import { useMail } from "@/lib/store";
-import { IconButton, menuContentCls, menuItemCls } from "./ui/primitives";
+import { IconButton, menuContentCls, menuItemCls, menuSeparatorCls } from "./ui/primitives";
 
 const HOUR = 3_600_000;
 
@@ -50,7 +50,7 @@ export function DndMenu({ trigger, status, settingsLink = false }: { trigger: Re
           <Dropdown.Label className="px-2.5 py-1 text-[11px] text-muted">{status ?? t("notify:dnd.title")}</Dropdown.Label>
           {dndChoices(notify).map((c) => <Dropdown.Item key={c.label} onSelect={() => setNotify({ dnd: c.dnd() })} className={menuItemCls}>{c.label}</Dropdown.Item>)}
           {settingsLink && (<>
-            <Dropdown.Separator className="my-1 h-px bg-border" />
+            <Dropdown.Separator className={menuSeparatorCls} />
             <Dropdown.Item onSelect={() => openSettings("appearance")} className={menuItemCls}>{t("notify:dnd.settings")}</Dropdown.Item>
           </>)}
         </Dropdown.Content>

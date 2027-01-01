@@ -29,6 +29,8 @@ const MAIL: &str = "urn:ietf:params:jmap:mail";
 const SUBMISSION: &str = "urn:ietf:params:jmap:submission";
 /// JMAP Contacts (RFC 9610).
 const CONTACTS: &str = "urn:ietf:params:jmap:contacts";
+/// JMAP Calendars (draft-ietf-jmap-calendars).
+const CALENDARS: &str = "urn:ietf:params:jmap:calendars";
 
 /// Délai d'une requête : un téléchargement de message volumineux reste sous ce plafond.
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -51,6 +53,8 @@ struct Session {
     submission: bool,
     /// Compte des contacts (RFC 9610), si le serveur en a un.
     contacts: Option<String>,
+    /// Compte des agendas, si le serveur en a un.
+    calendars: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -407,6 +411,7 @@ impl Client {
             max_set: limit("maxObjectsInSet"),
             submission: res.capabilities.contains_key(SUBMISSION),
             contacts: res.primary_accounts.get(CONTACTS).cloned(),
+            calendars: res.primary_accounts.get(CALENDARS).cloned(),
         })
     }
 
@@ -433,6 +438,13 @@ impl Client {
             .any(|(m, _)| m.starts_with("AddressBook/") || m.starts_with("ContactCard/"))
         {
             using.push(CONTACTS);
+        }
+        if calls.iter().any(|(m, _)| {
+            m.starts_with("Calendar/")
+                || m.starts_with("CalendarEvent/")
+                || m.starts_with("ParticipantIdentity/")
+        }) {
+            using.push(CALENDARS);
         }
         let method_calls: Vec<Value> = calls
             .into_iter()
@@ -480,6 +492,23 @@ impl Client {
     /// Lots au plus par `*/get` et `*/set`, selon le serveur.
     pub fn limits(&self) -> (usize, usize) {
         (self.session.max_get, self.session.max_set)
+    }
+
+    /// Le serveur a-t-il des agendas (JMAP Calendars) pour ce compte ?
+    pub fn has_calendars(&self) -> bool {
+        self.session.calendars.is_some()
+    }
+
+    /// Un appel JMAP Calendars, dans le compte des agendas ; rend ses arguments de réponse.
+    pub async fn calendars(&self, method: &str, mut args: Value) -> Result<Value> {
+        let account = self.session.calendars.as_deref().ok_or_else(|| {
+            AppError::Invalid(msg!(
+                "jmap.no_calendars",
+                "this JMAP server offers no calendars"
+            ))
+        })?;
+        args["accountId"] = json!(account);
+        self.one(method, args).await
     }
 
     /// Un appel JMAP Contacts, dans le compte des contacts ; rend ses arguments de réponse.

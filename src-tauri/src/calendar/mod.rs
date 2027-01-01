@@ -5,9 +5,12 @@
 
 pub mod alarms;
 pub mod commands;
+#[cfg(test)]
+mod contract;
 pub mod edit;
 pub mod ics;
 pub mod scheduling;
+pub mod sync;
 
 pub use scheduling::Notice;
 
@@ -600,6 +603,18 @@ fn new_uid() -> String {
     format!("{}@envelope", uuid::Uuid::new_v4())
 }
 
+/// Le serveur de cet agenda envoie lui-même invitations et réponses (RFC 6638, Google, JMAP, Graph) : rien ne part
+/// par courrier pour ses événements.
+async fn server_schedules(conn: &mut SqliteConnection, calendar_id: i64) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT server_schedules FROM calendars WHERE id = ?")
+            .bind(calendar_id)
+            .fetch_optional(&mut *conn)
+            .await?
+            .unwrap_or(false),
+    )
+}
+
 /// Crée un événement ; rend son identifiant.
 pub async fn create_event(
     db: &SqlitePool,
@@ -614,11 +629,14 @@ pub async fn create_event(
     let mut tx = db.begin().await?;
     writable(&mut tx, draft.calendar_id).await?;
     let id = store(&mut tx, draft.calendar_id, &uid, &cal).await?;
+    let by_server = server_schedules(&mut tx, draft.calendar_id).await?;
     tx.commit().await?;
-    Ok((
-        id,
-        scheduling::after_update(None, &[&cal], &|e| ours(mine, e), now),
-    ))
+    let notices = if by_server {
+        vec![]
+    } else {
+        scheduling::after_update(None, &[&cal], &|e| ours(mine, e), now)
+    };
+    Ok((id, notices))
 }
 
 async fn load(conn: &mut SqliteConnection, id: i64) -> Result<(i64, String, ICalendar)> {
@@ -683,7 +701,11 @@ pub async fn update_event(
         }
         None => store(&mut tx, calendar_id, &uid, &edited.object).await?,
     };
+    let by_server = server_schedules(&mut tx, draft.calendar_id).await?;
     tx.commit().await?;
+    if by_server {
+        return Ok((out, vec![]));
+    }
     let written: Vec<&ICalendar> = std::iter::once(&edited.object)
         .chain(edited.split.as_ref())
         .collect();
@@ -711,7 +733,11 @@ pub async fn delete_event(
         }
         None => drop_event(&mut tx, id).await?,
     }
+    let by_server = server_schedules(&mut tx, calendar_id).await?;
     tx.commit().await?;
+    if by_server {
+        return Ok(vec![]);
+    }
     Ok(scheduling::after_delete(
         &cal,
         rid,
@@ -723,6 +749,9 @@ pub async fn delete_event(
 
 /// Réponse à une invitation enregistrée dans l'agenda, prête à envoyer.
 pub struct Rsvp {
+    /// Le serveur de l'agenda transmet lui-même la réponse (rien à envoyer par courrier).
+    pub by_server: bool,
+    /// Compte de courrier qui l'envoie (vide si `by_server`).
     pub account_id: String,
     pub me: String,
     pub organizer: String,
@@ -732,12 +761,13 @@ pub struct Rsvp {
 }
 
 /// Prépare la réponse `reply` à l'invitation `id` (toute la série) ; refusée si ce n'est pas une invitation qui
-/// attend une réponse de l'un de nos comptes.
+/// attend une réponse de l'un de nos comptes (de courrier ; ou de synchro, si le serveur de l'agenda transmet).
 pub async fn rsvp(
     db: &SqlitePool,
     id: i64,
     reply: crate::invite::Reply,
     accounts: &[crate::mail::account::Account],
+    mine: &[String],
 ) -> Result<Rsvp> {
     let not_invited = || {
         AppError::Invalid(msg!(
@@ -745,28 +775,36 @@ pub async fn rsvp(
             "this invitation doesn't expect an answer from this account"
         ))
     };
-    let (uid, text): (String, String) = sqlx::query_as("SELECT uid, ics FROM events WHERE id = ?")
-        .bind(id)
-        .fetch_optional(db)
-        .await?
-        .ok_or_else(not_found)?;
+    let (uid, text, by_server): (String, String, bool) = sqlx::query_as(
+        "SELECT e.uid, e.ics, c.server_schedules FROM events e JOIN calendars c ON c.id = e.calendar_id \
+         WHERE e.id = ?",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(not_found)?;
     let cal = ICalendar::parse(&text).map_err(|_| not_found())?;
     let master = ics::master_id(&cal).ok_or_else(not_found)?;
     let c = &cal.components[master];
     let organizer = c
         .property(&ICalendarProperty::Organizer)
         .and_then(crate::invite::address)
-        .filter(|o| !accounts.iter().any(|a| a.owns_address(o)))
+        .filter(|o| !ours(mine, o) && !accounts.iter().any(|a| a.owns_address(o)))
         .ok_or_else(not_invited)?;
-    // Notre adresse parmi les participants, et le compte qui la porte.
+    // Notre adresse parmi les participants, et le compte de courrier qui la porte.
     let (account_id, me) = crate::invite::attendees(c)
         .into_iter()
         .find_map(|a| {
-            let acct = accounts.iter().find(|x| x.owns_address(&a.person.email))?;
-            Some((acct.id.clone(), a.person.email))
+            let email = a.person.email;
+            match accounts.iter().find(|x| x.owns_address(&email)) {
+                Some(acct) => Some((acct.id.clone(), email)),
+                None if by_server && ours(mine, &email) => Some((String::new(), email)),
+                None => None,
+            }
         })
         .ok_or_else(not_invited)?;
     Ok(Rsvp {
+        by_server,
         account_id,
         ics: crate::invite::reply_ics(&cal, master, &me, reply, Utc::now()),
         sequence: scheduling::version(&cal).0,
@@ -774,6 +812,34 @@ pub async fn rsvp(
         organizer,
         uid,
     })
+}
+
+/// Événement de cet UID dans un agenda dont le serveur planifie lui-même, s'il y en a un : une réponse à
+/// l'invitation passe par lui plutôt que par courrier.
+pub(crate) async fn server_scheduled(db: &SqlitePool, uid: &str) -> Result<Option<i64>> {
+    Ok(sqlx::query_scalar(
+        "SELECT e.id FROM events e JOIN calendars c ON c.id = e.calendar_id \
+         WHERE e.uid = ? AND c.server_schedules = 1 AND c.read_only = 0 LIMIT 1",
+    )
+    .bind(uid)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// Note notre réponse sur l'invitation `id` (toute la série), sans rien envoyer : le serveur de son agenda la
+/// transmet à l'organisateur à la synchro.
+pub(crate) async fn set_own_reply(
+    db: &SqlitePool,
+    id: i64,
+    me: &str,
+    reply: crate::invite::Reply,
+) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let (calendar_id, uid, mut cal) = load(&mut tx, id).await?;
+    scheduling::record_reply(&mut cal, me, reply);
+    store(&mut tx, calendar_id, &uid, &cal).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Ce qu'on fait d'un objet reçu d'ailleurs (invitation, annulation, réponse).
@@ -791,7 +857,7 @@ impl From<Option<ICalendar>> for Filing {
 }
 
 /// Range un objet reçu d'ailleurs, identifié par son UID : `decide` voit l'objet enregistré (s'il y en a un, dans
-/// un agenda modifiable) et dit quoi en faire ; un nouvel objet va dans l'agenda par défaut. Rend l'événement qui le
+/// un agenda dont cet appareil décide) et dit quoi en faire ; un nouvel objet va dans l'agenda par défaut. Rend l'événement qui le
 /// porte désormais.
 pub(crate) async fn file_by_uid(
     db: &SqlitePool,
@@ -799,9 +865,10 @@ pub(crate) async fn file_by_uid(
     decide: impl FnOnce(Option<&ICalendar>) -> Filing,
 ) -> Result<Option<i64>> {
     let mut tx = db.begin().await?;
+    // Agenda en lecture seule, ou dont le serveur planifie lui-même : c'est lui qui fait foi.
     let row: Option<(i64, i64, String, bool)> = sqlx::query_as(
-        "SELECT e.id, e.calendar_id, e.ics, c.read_only FROM events e JOIN calendars c ON c.id = e.calendar_id \
-         WHERE e.uid = ? ORDER BY c.read_only, e.calendar_id LIMIT 1",
+        "SELECT e.id, e.calendar_id, e.ics, c.read_only OR c.server_schedules AS fixed FROM events e \
+         JOIN calendars c ON c.id = e.calendar_id WHERE e.uid = ? ORDER BY fixed DESC, e.calendar_id LIMIT 1",
     )
     .bind(uid)
     .fetch_optional(&mut *tx)
@@ -810,7 +877,6 @@ pub(crate) async fn file_by_uid(
         .as_ref()
         .and_then(|(.., text, _)| ICalendar::parse(text).ok());
     let out = match (&row, stored) {
-        // Agenda en lecture seule (abonnement, agenda partagé) : son serveur fait foi.
         (Some((id, .., true)), _) => Some(*id),
         (Some((id, calendar_id, ..)), Some(cal)) => match decide(Some(&cal)) {
             Filing::Keep => Some(*id),
@@ -1036,7 +1102,7 @@ ORGANIZER:mailto:alice@a.org\r\nATTENDEE:mailto:moi@x.fr\r\nEND:VEVENT\r\nEND:VC
             ["Dentiste"]
         );
         // Sans compte qui y soit invité : pas de réponse possible.
-        assert!(rsvp(&db, id, crate::invite::Reply::Accepted, &[])
+        assert!(rsvp(&db, id, crate::invite::Reply::Accepted, &[], &[])
             .await
             .is_err());
         assert!(file_by_uid(&db, "ext-1", |_| Filing::Remove)

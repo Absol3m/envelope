@@ -197,5 +197,6 @@
     "requestBody": "You're invited to “{{summary}}”.",
     "cancelSubject": "Cancelled: {{summary}}",
     "cancelBody": "“{{summary}}” has been cancelled."
-  }
+  },
+  "add": "Add a calendar"
 }

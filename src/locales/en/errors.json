@@ -247,7 +247,8 @@
       "unexpected": "Unexpected answer from the JMAP server",
       "unknown_mailbox": "This folder isn't known to the JMAP server",
       "unreachable": "The JMAP server can't be reached: {{detail}}",
-      "no_contacts": "This JMAP server offers no contacts."
+      "no_contacts": "This JMAP server offers no contacts.",
+      "no_calendars": "This JMAP server offers no calendars."
     },
     "net": {
       "unreachable": "The server {{host}} can't be reached: {{detail}}"
@@ -274,7 +275,9 @@
       "unreachable": "The server can't be reached: {{detail}}",
       "refused": "The server refused the credentials.",
       "failed": "The server answered with an error: {{detail}}",
-      "no_address_book": "No address book was found on this server."
+      "no_address_book": "No address book was found on this server.",
+      "no_calendar": "No calendar was found on this server.",
+      "nothing_found": "No address book or calendar was found on this server."
     },
     "sync": {
       "not_found": "Sync account not found.",
@@ -284,9 +287,9 @@
       "password": "A password is required."
     },
     "graph": {
-      "refused": "Microsoft refused access to the contacts.",
+      "refused": "Microsoft refused access to this account's contacts and calendars.",
       "http": "Microsoft Graph answered {{status}}.",
-      "too_many_pages": "Too many contacts to read at once."
+      "too_many_pages": "Too many items to read at once."
     },
     "calendar": {
       "event_not_found": "Event not found",
@@ -304,7 +307,8 @@
       "url": "Invalid link: {{url}}",
       "alarm": "Invalid reminder",
       "organizer": "{{email}} isn't one of your addresses",
-      "organizer_gone": "The organizer's account no longer exists"
+      "organizer_gone": "The organizer's account no longer exists",
+      "not_ics": "This address doesn't serve a calendar."
     }
   },
   "load": "Couldn't load",

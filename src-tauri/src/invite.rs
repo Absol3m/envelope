@@ -380,13 +380,37 @@ async fn calendar_attachment(pool: &SqlitePool, message_id: i64) -> Result<Optio
 
 /// Invitation jointe au message (fichier et contenu lu) ; rien si le message n'en a pas.
 async fn read(state: &AppState, message_id: i64) -> Result<Option<(std::path::PathBuf, Parsed)>> {
-    let Some(attachment) = calendar_attachment(&state.db, message_id).await? else {
+    read_in(&Store::of(state), message_id).await
+}
+
+/// Base et dossiers où lire les pièces jointes (l'état de l'application, ou un dossier d'essai).
+pub struct Store<'a> {
+    pub db: &'a SqlitePool,
+    pub attachments_dir: &'a std::path::Path,
+    pub raw_dir: &'a std::path::Path,
+}
+
+impl<'a> Store<'a> {
+    pub fn of(state: &'a AppState) -> Self {
+        Self {
+            db: &state.db,
+            attachments_dir: &state.attachments_dir,
+            raw_dir: &state.raw_dir,
+        }
+    }
+}
+
+async fn read_in(
+    store: &Store<'_>,
+    message_id: i64,
+) -> Result<Option<(std::path::PathBuf, Parsed)>> {
+    let Some(attachment) = calendar_attachment(store.db, message_id).await? else {
         return Ok(None);
     };
     let file = crate::attachments::attachment_file(
-        &state.db,
-        &state.attachments_dir,
-        &state.raw_dir,
+        store.db,
+        store.attachments_dir,
+        store.raw_dir,
         attachment,
     )
     .await?;
@@ -497,6 +521,62 @@ async fn file(
     .await
 }
 
+/// Reporte dans l'agenda les invitations arrivées depuis la dernière passe (messages de moins de 60 jours, chacun
+/// examiné une fois : une erreur est journalisée, la lecture du message la retentera). Rend le nombre
+/// d'événements touchés.
+pub async fn file_new(store: &Store<'_>, account_id: &str) -> Result<usize> {
+    const RECENT_DAYS: i64 = 60;
+    const BATCH: i64 = 200;
+    let since = chrono::DateTime::from_timestamp(crate::clock::now() - RECENT_DAYS * 86_400, 0)
+        .unwrap_or_default()
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    // Filtre large (type ou extension) ; `read` applique la règle exacte de l'interface. Les indésirables attendent
+    // d'en sortir.
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id \
+         WHERE m.account_id = ? AND m.date >= ? AND COALESCE(f.role, '') <> ? \
+           AND NOT EXISTS (SELECT 1 FROM invites_filed i WHERE i.message_id = m.id) \
+           AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id \
+                       AND (lower(a.mime_type) IN ('text/calendar', 'application/ics') \
+                            OR lower(a.filename) LIKE '%.ics')) \
+         ORDER BY m.date LIMIT ?",
+    )
+    .bind(account_id)
+    .bind(since)
+    .bind(envelope_core::role::FolderRole::Junk)
+    .bind(BATCH)
+    .fetch_all(store.db)
+    .await?;
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let account = crate::mail::account::get(store.db, account_id).await?;
+    let mut filed = 0;
+    for &id in &ids {
+        match file_message(store, &account, id).await {
+            Ok(true) => filed += 1,
+            Ok(false) => {}
+            Err(e) => tracing::warn!("invitation of message {id}: {e}"),
+        }
+    }
+    sqlx::query("INSERT OR IGNORE INTO invites_filed (message_id) SELECT value FROM json_each(?)")
+        .bind(crate::address_book::json(&ids))
+        .execute(store.db)
+        .await?;
+    Ok(filed)
+}
+
+/// Reporte l'invitation d'un message dans l'agenda ; vrai si un événement la porte.
+async fn file_message(store: &Store<'_>, account: &Account, message_id: i64) -> Result<bool> {
+    let Some((_, parsed)) = read_in(store, message_id).await? else {
+        return Ok(false);
+    };
+    let invited = my_address(account, &parsed.invite.attendees).is_some();
+    Ok(file(store.db, message_id, account, &parsed, invited)
+        .await?
+        .is_some())
+}
+
 /// Réponse prête à envoyer : le message (objet et texte rédigés par l'interface, dans sa langue) et ce qu'il faut
 /// noter une fois parti.
 pub struct Prepared {
@@ -573,6 +653,21 @@ pub async fn prepare(
     })
 }
 
+/// Invitation (toute la série) rangée dans un agenda dont le serveur planifie lui-même : la réponse y est notée, et
+/// c'est lui qui la transmet (un courrier la doublerait chez l'organisateur). Rend `false` sinon (à envoyer).
+pub async fn reply_by_server(pool: &SqlitePool, p: &Prepared) -> Result<bool> {
+    if !p.recurrence_id.is_empty() {
+        return Ok(false);
+    }
+    let Some(event) = crate::calendar::server_scheduled(pool, &p.uid).await? else {
+        return Ok(false);
+    };
+    let me = p.message.from_email.as_deref().unwrap_or_default();
+    crate::calendar::set_own_reply(pool, event, me, p.reply).await?;
+    note_sent(pool, &p.account.id, &p.uid, "", p.sequence, p.reply).await?;
+    Ok(true)
+}
+
 /// Note la réponse envoyée (elle s'affiche sur l'invitation, et sur ses copies).
 pub async fn record(pool: &SqlitePool, p: &Prepared) -> Result<()> {
     let me = p.message.from_email.as_deref().unwrap_or_default();
@@ -599,6 +694,30 @@ pub(crate) async fn note_reply(
     me: &str,
     reply: Reply,
 ) -> Result<()> {
+    note_sent(pool, account_id, uid, recurrence_id, sequence, reply).await?;
+    use crate::calendar::Filing;
+    crate::calendar::file_by_uid(pool, uid, |stored| match (stored, reply) {
+        (Some(_), Reply::Declined) if recurrence_id.is_empty() => Filing::Remove,
+        (Some(s), _) => {
+            let mut cal = s.clone();
+            crate::calendar::scheduling::record_reply(&mut cal, me, reply);
+            Filing::Put(cal)
+        }
+        (None, _) => Filing::Keep,
+    })
+    .await?;
+    Ok(())
+}
+
+/// Réponse notée pour les messages qui portent l'invitation (seulement).
+pub(crate) async fn note_sent(
+    pool: &SqlitePool,
+    account_id: &str,
+    uid: &str,
+    recurrence_id: &str,
+    sequence: i64,
+    reply: Reply,
+) -> Result<()> {
     sqlx::query(
         "INSERT INTO invite_replies (account_id, uid, recurrence_id, sequence, partstat, replied_at) \
          VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (account_id, uid, recurrence_id) DO UPDATE SET \
@@ -611,17 +730,6 @@ pub(crate) async fn note_reply(
     .bind(reply)
     .bind(crate::clock::now())
     .execute(pool)
-    .await?;
-    use crate::calendar::Filing;
-    crate::calendar::file_by_uid(pool, uid, |stored| match (stored, reply) {
-        (Some(_), Reply::Declined) if recurrence_id.is_empty() => Filing::Remove,
-        (Some(s), _) => {
-            let mut cal = s.clone();
-            crate::calendar::scheduling::record_reply(&mut cal, me, reply);
-            Filing::Put(cal)
-        }
-        (None, _) => Filing::Keep,
-    })
     .await?;
     Ok(())
 }
@@ -823,5 +931,55 @@ DTEND;VALUE=DATE:20270302\r\nSUMMARY:Congé\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nEND:
         assert_eq!(back.invite.attendees[0].person.name.as_deref(), Some("Moi"));
         assert_eq!(back.invite.start, p.invite.start);
         assert_eq!(back.invite.organizer, p.invite.organizer);
+    }
+
+    #[tokio::test]
+    async fn invitations_rangees_des_la_synchro() {
+        let db = crate::db::init_memory().await.unwrap();
+        let dir = std::env::temp_dir().join(format!("envelope-invites-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ics = dir.join("invite.ics");
+        std::fs::write(&ics, REQUEST).unwrap();
+        for q in [
+            "INSERT INTO accounts (id,email,username,imap_host,smtp_host) VALUES ('a','me@x.fr','a','i','s')",
+            "INSERT INTO folders (id,account_id,path,name,role) VALUES (900,'a','INBOX','INBOX','inbox')",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let now = chrono::Utc::now();
+        let recent = (now - chrono::Duration::days(1)).to_rfc3339();
+        let old = (now - chrono::Duration::days(90)).to_rfc3339();
+        // 1 : récent avec invitation ; 2 : trop ancien ; 3 : sans invitation.
+        for (id, date, with_ics) in [(1, &recent, true), (2, &old, true), (3, &recent, false)] {
+            sqlx::query("INSERT INTO messages (id,account_id,folder_id,uid,from_addr,date) VALUES (?,'a',900,?,'alice@example.org',?)")
+                .bind(id).bind(id).bind(date).execute(&db).await.unwrap();
+            let (mime, name) = if with_ics {
+                ("text/calendar", "invite.ics")
+            } else {
+                ("application/pdf", "a.pdf")
+            };
+            sqlx::query("INSERT INTO attachments (message_id, filename, mime_type, size, storage_path) VALUES (?,?,?,?,?)")
+                .bind(id).bind(name).bind(mime).bind(REQUEST.len() as i64)
+                .bind(ics.to_string_lossy().to_string()).execute(&db).await.unwrap();
+        }
+        let store = Store {
+            db: &db,
+            attachments_dir: &dir,
+            raw_dir: &dir,
+        };
+        assert_eq!(file_new(&store, "a").await.unwrap(), 1);
+        let uids: Vec<String> = sqlx::query_scalar("SELECT uid FROM events")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        assert_eq!(uids, ["abc-123"]);
+        let examined: Vec<i64> = sqlx::query_scalar("SELECT message_id FROM invites_filed")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        assert_eq!(examined, [1]);
+        // Déjà examiné : rien de plus à la passe suivante.
+        assert_eq!(file_new(&store, "a").await.unwrap(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -11,7 +11,7 @@ import { LOCAL_ACCOUNT, accountLabel, folderTree, folderView, isDestination, NAV
 import { cn } from "@/lib/utils";
 import { dragRegion, isMac, isWindows, settingsLabel } from "@/lib/platform";
 import { installUpdate, useUpdate } from "@/lib/update";
-import { btnPrimary, IconButton, menuContentCls, menuItemCls, Spinner, Tip } from "./ui/primitives";
+import { btnPrimary, IconButton, menuContentCls, menuItemCls, Spinner, Tip, menuSeparatorCls } from "./ui/primitives";
 import { NameInput, NavItem } from "./ui/nav";
 import { t } from "@/lib/i18n";
 import { describeStored } from "@/lib/backendError";
@@ -148,7 +148,7 @@ function FolderSection({ title, hint, icon, folders, targets, newLabel, header, 
                       ) : (
                         <Dropdown.Item onSelect={() => startNew(f.accountId, f.id)} className={menuItemCls}>{t("sidebar:newSubfolder")}</Dropdown.Item>
                       )}
-                      <Dropdown.Separator className="my-1 h-px bg-border" />
+                      <Dropdown.Separator className={menuSeparatorCls} />
                       <Dropdown.Item onSelect={() => void run(() => backend.deleteFolder(f.id), t("sidebar:deleteFailed"))} className={cn(menuItemCls, "text-danger")}>{t("sidebar:deleteIfEmpty")}</Dropdown.Item>
                     </Dropdown.Content>
                   </Dropdown.Portal>
@@ -243,7 +243,7 @@ export function Sidebar() {
                   {accountFilter === o.id && <Check size={14} className="text-accent" />}
                 </Dropdown.Item>
               ))}
-              <Dropdown.Separator className="my-1 h-px bg-border" />
+              <Dropdown.Separator className={menuSeparatorCls} />
               <Dropdown.Item onSelect={() => openSettings("accounts")} className="flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-muted outline-none data-[highlighted]:bg-hover data-[highlighted]:text-fg">
                 <Settings size={14} /> {t("sidebar:manageAccounts")}
               </Dropdown.Item>

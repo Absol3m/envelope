@@ -241,7 +241,7 @@ fn cancelled(cal: &ICalendar, rid: Option<&str>, now: DateTime<Utc>) -> String {
 }
 
 /// Participation de `who` dans un composant (gardée avec ses autres paramètres) ; `true` si elle a changé.
-fn set_partstat(
+pub(crate) fn set_partstat(
     c: &mut ICalendarComponent,
     who: &str,
     status: ICalendarParticipationStatus,

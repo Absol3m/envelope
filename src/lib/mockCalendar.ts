@@ -16,6 +16,19 @@ const CALENDARS: (Calendar & { key?: string })[] = [
 ];
 let nextCalendar = 3;
 
+/** Compte de synchro de la démo (`mockSyncAccounts`) : un agenda vide (en lecture seule pour un abonnement). */
+export function demoAccountCalendar(accountId: string, name: string, readOnly: boolean) {
+  CALENDARS.push({ id: nextCalendar++, syncAccountId: accountId, name, color: "#10b981", visible: true, readOnly, deletable: false, count: 0 });
+}
+
+/** Compte retiré, ou agendas plus synchronisés : ses agendas et leurs événements disparaissent. */
+export function demoDropAccountCalendars(accountId: string) {
+  for (const k of CALENDARS.filter((x) => x.syncAccountId === accountId)) {
+    for (let i = EVENTS.length - 1; i >= 0; i--) if (EVENTS[i].calendarId === k.id) EVENTS.splice(i, 1);
+    CALENDARS.splice(CALENDARS.indexOf(k), 1);
+  }
+}
+
 /** Occurrence modifiée seule (heures murales), ou supprimée ; par jour d'origine. */
 type Exception = { start: string; end: string; summary: string } | "deleted";
 
@@ -72,28 +85,42 @@ let nextEvent = 11;
 /** Lundi de la semaine courante (les décalages des événements d'origine en partent). */
 const monday = () => startOfWeek(nowIn(systemTimeZone()).day, 1);
 
-/** L'événement a-t-il (d'après sa règle) une occurrence ce jour-là ? Règle simplifiée : rythme, jours de la semaine. */
+/** L'événement a-t-il (d'après sa règle) une occurrence ce jour-là ? Règle simplifiée : rythme, jours de la semaine,
+ *  fin par date ou par nombre (mêmes réponses que le moteur : `calendar_occurrences.json`). */
 function occursOn(e: DemoEvent, day: Day): boolean {
   if (e.until && day > e.until) return false;
   if (e.on) return e.on(diffDays(monday(), day), weekday(day));
-  if (!e.first || day < e.first) return false;
+  const first = e.first;
+  if (!first || day < first) return false;
   const r = e.repeat;
-  if (!r) return day === e.first;
+  if (!r) return day === first;
   if (r.until && day > r.until) return false;
+  if (!matches(r, first, day)) return false;
+  if (r.count === null) return true;
+  // Rang du jour dans la série : au-delà du nombre prévu, plus d'occurrence.
+  let n = 0;
+  for (let d = first; d <= day; d = addDays(d, 1)) if (matches(r, first, d) && ++n > r.count) return false;
+  return true;
+}
+
+/** Le jour suit-il le rythme de la règle (sans ses bornes) ? */
+function matches(r: Repeat, first: Day, day: Day): boolean {
+  const months = (+day.slice(0, 4) - +first.slice(0, 4)) * 12 + (+day.slice(5, 7) - +first.slice(5, 7));
   switch (r.freq) {
-    case "daily": return diffDays(e.first, day) % r.interval === 0;
+    case "daily": return diffDays(first, day) % r.interval === 0;
     case "weekly": {
-      const days = r.byDay.length ? r.byDay.map((d) => d.day) : [weekdayOf(e.first)];
-      return days.includes(weekdayOf(day)) && Math.floor(diffDays(startOfWeek(e.first, 1), day) / 7) % r.interval === 0;
+      const days = r.byDay.length ? r.byDay.map((d) => d.day) : [weekdayOf(first)];
+      return days.includes(weekdayOf(day)) && Math.floor(diffDays(startOfWeek(first, 1), day) / 7) % r.interval === 0;
     }
     case "monthly": {
-      // « Le 2e mardi », « le dernier vendredi » ; sinon, le même quantième.
+      if (months % r.interval !== 0) return false;
+      // « Le 2e mardi », « le dernier vendredi » ; sinon, le même quantième (un mois qui ne l'a pas est sauté).
       const nth = r.byDay[0];
-      if (!nth) return day.slice(8) === e.first.slice(8);
+      if (!nth) return day.slice(8) === first.slice(8);
       const at = nthOf(day);
       return weekdayOf(day) === nth.day && (nth.nth === -1 ? at.last : at.nth === nth.nth);
     }
-    case "yearly": return day.slice(5) === e.first.slice(5);
+    case "yearly": return months % (12 * r.interval) === 0 && day.slice(8) === first.slice(8);
     default: return false;
   }
 }

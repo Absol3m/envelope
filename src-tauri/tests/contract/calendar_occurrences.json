@@ -1,0 +1,64 @@
+{
+  "_comment": "Contrat des occurrences de l'agenda : rejoué par le moteur (src/calendar/contract.rs) et par la démo (src/lib/__tests__/calendarContract.test.ts). Heures murales du fuseau `tz` (celui des événements : la démo ne convertit pas). Chaque occurrence attendue : [événement, début, fin], triées par début puis nom.",
+  "tz": "Europe/Paris",
+  "calendars": [
+    { "key": "work", "visible": true },
+    { "key": "hidden", "visible": false }
+  ],
+  "events": [
+    { "key": "standup", "calendar": "work", "start": "2027-03-01T09:30", "end": "2027-03-01T09:45",
+      "repeat": { "freq": "weekly", "interval": 1, "count": null, "until": "2027-03-19", "byDay": [{ "nth": null, "day": "MO" }, { "nth": null, "day": "TU" }, { "nth": null, "day": "WE" }, { "nth": null, "day": "TH" }, { "nth": null, "day": "FR" }], "byMonthDay": [] } },
+    { "key": "planning", "calendar": "work", "start": "2027-03-01T10:00", "end": "2027-03-01T11:30",
+      "repeat": { "freq": "weekly", "interval": 2, "count": 3, "until": null, "byDay": [], "byMonthDay": [] } },
+    { "key": "daily", "calendar": "work", "start": "2027-03-01T08:00", "end": "2027-03-01T08:30",
+      "repeat": { "freq": "daily", "interval": 3, "count": null, "until": "2027-03-10", "byDay": [], "byMonthDay": [] } },
+    { "key": "nth", "calendar": "work", "start": "2027-03-09T14:00", "end": "2027-03-09T15:00",
+      "repeat": { "freq": "monthly", "interval": 1, "count": null, "until": null, "byDay": [{ "nth": 2, "day": "TU" }], "byMonthDay": [] } },
+    { "key": "last", "calendar": "work", "start": "2027-03-26T16:00", "end": "2027-03-26T17:00",
+      "repeat": { "freq": "monthly", "interval": 2, "count": null, "until": null, "byDay": [{ "nth": -1, "day": "FR" }], "byMonthDay": [] } },
+    { "key": "day31", "calendar": "work", "start": "2027-03-31T09:00", "end": "2027-03-31T10:00",
+      "repeat": { "freq": "monthly", "interval": 1, "count": null, "until": null, "byDay": [], "byMonthDay": [] } },
+    { "key": "birthday", "calendar": "work", "allDay": true, "start": "2027-03-10", "end": "2027-03-11",
+      "repeat": { "freq": "yearly", "interval": 1, "count": null, "until": null, "byDay": [], "byMonthDay": [] } },
+    { "key": "conference", "calendar": "work", "allDay": true, "start": "2027-03-17", "end": "2027-03-20", "repeat": null },
+    { "key": "secret", "calendar": "hidden", "start": "2027-03-02T12:00", "end": "2027-03-02T13:00", "repeat": null }
+  ],
+  "changes": [
+    { "event": "standup", "occurrence": "2027-03-03T09:30", "move": ["2027-03-03T11:00", "2027-03-03T11:15"] },
+    { "event": "standup", "occurrence": "2027-03-04T09:30", "delete": true }
+  ],
+  "queries": [
+    { "name": "première semaine : intervalle de 3 jours, occurrence déplacée, occurrence supprimée, agenda masqué", "from": "2027-03-01", "to": "2027-03-08", "expect": [
+      ["daily", "2027-03-01T08:00", "2027-03-01T08:30"],
+      ["standup", "2027-03-01T09:30", "2027-03-01T09:45"],
+      ["planning", "2027-03-01T10:00", "2027-03-01T11:30"],
+      ["standup", "2027-03-02T09:30", "2027-03-02T09:45"],
+      ["standup", "2027-03-03T11:00", "2027-03-03T11:15"],
+      ["daily", "2027-03-04T08:00", "2027-03-04T08:30"],
+      ["standup", "2027-03-05T09:30", "2027-03-05T09:45"],
+      ["daily", "2027-03-07T08:00", "2027-03-07T08:30"]
+    ] },
+    { "name": "journées entières commencées avant la période, fin de série (UNTIL inclus)", "from": "2027-03-18", "to": "2027-03-25", "expect": [
+      ["conference", "2027-03-17", "2027-03-20"],
+      ["standup", "2027-03-18T09:30", "2027-03-18T09:45"],
+      ["standup", "2027-03-19T09:30", "2027-03-19T09:45"]
+    ] },
+    { "name": "passage à l'heure d'été : heures murales inchangées ; dernier vendredi, le 31", "from": "2027-03-26", "to": "2027-04-02", "expect": [
+      ["last", "2027-03-26T16:00", "2027-03-26T17:00"],
+      ["planning", "2027-03-29T10:00", "2027-03-29T11:30"],
+      ["day31", "2027-03-31T09:00", "2027-03-31T10:00"]
+    ] },
+    { "name": "nombre d'occurrences atteint, 2e mardi, tous les deux mois, mois sans 31", "from": "2027-04-01", "to": "2027-06-01", "expect": [
+      ["nth", "2027-04-13T14:00", "2027-04-13T15:00"],
+      ["nth", "2027-05-11T14:00", "2027-05-11T15:00"],
+      ["last", "2027-05-28T16:00", "2027-05-28T17:00"],
+      ["day31", "2027-05-31T09:00", "2027-05-31T10:00"]
+    ] },
+    { "name": "l'année suivante (année bissextile)", "from": "2028-03-01", "to": "2028-04-01", "expect": [
+      ["birthday", "2028-03-10", "2028-03-11"],
+      ["nth", "2028-03-14T14:00", "2028-03-14T15:00"],
+      ["day31", "2028-03-31T09:00", "2028-03-31T10:00"],
+      ["last", "2028-03-31T16:00", "2028-03-31T17:00"]
+    ] }
+  ]
+}

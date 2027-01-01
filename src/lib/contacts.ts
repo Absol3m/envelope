@@ -2,7 +2,7 @@
 // Toutes les écritures passent par les actions de ce store (`mutate`) : rafraîchissement, fiches des expéditeurs et
 // messages d'erreur au même endroit.
 import { create } from "zustand";
-import { type AddressBook, type Contact, type ContactDraft, type ContactFields, type ContactLabel, type ContactSummary, type SyncAccount } from "./api";
+import { type AddressBook, type Contact, type ContactDraft, type ContactFields, type ContactLabel, type ContactSummary } from "./api";
 import { DEFAULT_BOOK, emptyFields } from "./contactFields";
 import { collator } from "./format";
 import { t as tr } from "./i18n";
@@ -36,10 +36,6 @@ export const targetBook = (s: { books: AddressBook[]; bookId: number | null }) =
 
 interface ContactsState {
   books: AddressBook[];
-  /** Comptes qui synchronisent des carnets. */
-  accounts: SyncAccount[];
-  /** Comptes en cours de synchro (lancée d'ici). */
-  syncing: string[];
   /** Groupes de tous les carnets (barre latérale). */
   groups: ContactSummary[];
   /** Carnet affiché (`null` : tous). */
@@ -56,8 +52,6 @@ interface ContactsState {
   /** Fiche ouverte en modification (nouvelle si `id` est nul). */
   editing: ContactDraft | null;
   duplicatesOpen: boolean;
-  /** Dialogue d'ajout d'un compte de synchro. */
-  addAccountOpen: boolean;
   /** Relit carnets, groupes et liste (après une écriture, ou à l'ouverture de l'espace). */
   refresh(): Promise<void>;
   setBook(id: number | null): void;
@@ -81,12 +75,6 @@ interface ContactsState {
   /** Réunit chaque lot dans sa première fiche ; renvoie le nombre de lots fusionnés. */
   merge(sets: number[][]): Promise<number>;
   setDuplicatesOpen(open: boolean): void;
-  setAddAccountOpen(open: boolean): void;
-  /** Ajoute un compte (l'appel au moteur est fourni) ; rend `true` s'il a réussi. */
-  addAccount(add: () => Promise<SyncAccount>): Promise<boolean>;
-  removeAccount(id: string): Promise<void>;
-  /** Synchronise ce compte (tous si `null`) ; la fin arrive par l'événement `contacts:changed`. */
-  syncNow(id: string | null): Promise<void>;
   /** Ouvre la fiche d'une adresse, ou en crée une. */
   openFor(name: string | null, address: string): Promise<void>;
 }
@@ -107,13 +95,16 @@ export const useContacts = create<ContactsState>((set, get) => {
     }
   };
   const reloadNav = async () => {
-    const [books, groups, accounts] = await Promise.all([backend().addressBooks(), backend().contactGroups(), backend().syncAccounts()]);
-    set({ books, groups: sortContacts(groups), accounts, syncing: [] });
+    const [books, groups] = await Promise.all([backend().addressBooks(), backend().contactGroups()]);
+    // Carnet affiché disparu (compte retiré, carnets plus synchronisés) : retour à tous les carnets.
+    const gone = get().bookId !== null && !books.some((b) => b.id === get().bookId);
+    set({ books, groups: sortContacts(groups), ...(gone && { bookId: null, groupId: null, selectedId: null, contact: null }) });
+    if (gone) void reloadList();
   };
   /** Écriture : erreur affichée, puis (si elle a réussi) carnet relu et fiches des expéditeurs oubliées. */
   const mutate = writer(() => { invalidateSenderCards(); return get().refresh(); });
   return {
-    books: [], groups: [], bookId: null, groupId: null, query: "", list: [], loading: true, selectedId: null, contact: null, editing: null, duplicatesOpen: false, accounts: [], syncing: [], addAccountOpen: false,
+    books: [], groups: [], bookId: null, groupId: null, query: "", list: [], loading: true, selectedId: null, contact: null, editing: null, duplicatesOpen: false,
     async refresh() {
       await Promise.all([reloadNav().catch(fail("contacts:loadFailed")), reloadList()]);
     },
@@ -191,30 +182,6 @@ export const useContacts = create<ContactsState>((set, get) => {
       return merged;
     },
     setDuplicatesOpen(duplicatesOpen) { set({ duplicatesOpen }); },
-    setAddAccountOpen(addAccountOpen) { set({ addAccountOpen }); },
-    async addAccount(add) {
-      try {
-        const a = await add();
-        toast(tr("contacts:accountAdded", { name: a.label }));
-        set({ addAccountOpen: false });
-        void get().syncNow(a.id);
-        return true;
-      } catch (e) {
-        fail("contacts:accountFailed")(e);
-        return false;
-      }
-    },
-    async removeAccount(id) {
-      if (get().books.some((b) => b.syncAccountId === id && b.id === get().bookId)) set({ bookId: null, groupId: null, selectedId: null, contact: null });
-      await mutate(() => backend().removeSyncAccount(id), "contacts:deleteFailed");
-    },
-    async syncNow(id) {
-      const ids = id === null ? get().accounts.map((a) => a.id) : [id];
-      set({ syncing: [...get().syncing, ...ids] });
-      // Le résultat (heure ou erreur) est noté sur le compte : la relecture l'affiche et arrête l'indicateur.
-      try { await backend().syncContacts(id); } catch (e) { fail("contacts:syncFailed")(e); }
-      await get().refresh();
-    },
     async openFor(name, address) {
       useMail.getState().setModule("contacts");
       const hit = await backend().contactByEmail(address).catch(() => null);

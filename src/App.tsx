@@ -19,6 +19,7 @@ import { dragRegion } from "@/lib/platform";
 import { t as tr } from "@/lib/i18n";
 import { describeStored } from "@/lib/backendError";
 import { loadContactsStore } from "@/lib/lazy";
+import { useSyncAccounts } from "@/lib/syncAccounts";
 import { invalidateSenderCards } from "@/lib/senderCards";
 
 /** Application verrouillée : le moteur refuserait toute lecture, les écouteurs d'événements s'abstiennent. */
@@ -33,6 +34,7 @@ const LockScreen = lazy(() => import("@/components/LockScreen").then((m) => ({ d
 const ScheduledDialog = lazy(() => import("@/components/ScheduledDialog").then((m) => ({ default: m.ScheduledDialog })));
 const ImportDialog = lazy(() => import("@/components/ImportDialog").then((m) => ({ default: m.ImportDialog })));
 const ContactsView = lazy(() => import("@/components/contacts/ContactsView").then((m) => ({ default: m.ContactsView })));
+const SyncAccountDialog = lazy(() => import("@/components/SyncAccountDialog").then((m) => ({ default: m.SyncAccountDialog })));
 const CalendarView = lazy(() => import("@/components/calendar/CalendarView").then((m) => ({ default: m.CalendarView })));
 const ShortcutsHelp = lazy(() => import("@/components/Shortcuts").then((m) => ({ default: m.ShortcutsHelp })));
 
@@ -41,6 +43,7 @@ const noSubject = (subject: string) => subject || tr("list:noSubject");
 
 export default function App() {
   const module = useMail((s) => s.module);
+  const addingAccount = useSyncAccounts((s) => s.adding !== null);
   const { ready, needsOnboarding, density, paletteOpen, settingsOpen, helpOpen, importOpen, scheduledOpen, locked, autoLockSecs, lockEnabled } = useMail(
     useShallow((s) => ({ locked: s.lock?.locked === true, autoLockSecs: s.lock?.timeoutSecs ?? 0, lockEnabled: (s.lock?.method ?? "off") !== "off", scheduledOpen: s.scheduledOpen && s.scheduled.length > 0, importOpen: s.importOpen, ready: s.ready, needsOnboarding: s.needsOnboarding, density: s.density, paletteOpen: s.paletteOpen, settingsOpen: s.settingsTab !== null, helpOpen: s.helpOpen })),
   );
@@ -74,7 +77,15 @@ export default function App() {
       // Synchro des carnets terminée : fiches des expéditeurs oubliées, carnet relu s'il est affiché.
       unlisten.push(listen("contacts:changed", () => {
         invalidateSenderCards();
-        if (!isLocked() && useMail.getState().module === "contacts") void loadContactsStore().then((m) => m.useContacts.getState().refresh());
+        if (isLocked()) return;
+        if (useMail.getState().module === "contacts") void loadContactsStore().then((m) => m.useContacts.getState().refresh());
+        void useSyncAccounts.getState().refresh(); // état de la dernière synchro
+      }));
+      // Synchro des agendas terminée, ou invitation rangée à l'arrivée du courrier : agenda relu s'il est affiché.
+      unlisten.push(listen("calendar:changed", () => {
+        if (isLocked()) return;
+        if (useMail.getState().module === "calendar") void import("@/lib/calendar").then((m) => m.useCalendar.getState().refresh());
+        void useSyncAccounts.getState().refresh();
       }));
       unlisten.push(listen<number>("reminders:fired", (e) => {
         if (isLocked()) return;
@@ -140,6 +151,7 @@ export default function App() {
         {helpOpen && <ShortcutsHelp />}
         {importOpen && <ImportDialog />}
         {scheduledOpen && <ScheduledDialog />}
+        {addingAccount && <SyncAccountDialog />}
       </Suspense>
       <Toasts />
     </TooltipProvider>

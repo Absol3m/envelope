@@ -500,7 +500,7 @@ fn write_fields(cal: &mut ICalendar, id: usize, f: &Fields) {
     set_alarms(cal, id, f.alarms, f.summary);
 }
 
-fn timing_of(cal: &ICalendar, c: &ICalendarComponent) -> Option<Timing> {
+pub(crate) fn timing_of(cal: &ICalendar, c: &ICalendarComponent) -> Option<Timing> {
     let entry = c.property(&P::Dtstart);
     let form = Form::of(entry);
     let start = wall(entry?.values.first()?.as_partial_date_time()?)?;

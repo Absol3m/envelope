@@ -388,11 +388,14 @@ async fn carddav_reel() {
     let password =
         std::env::var("ENVELOPE_TEST_CARDDAV_PASS").unwrap_or_else(|_| "envelope-test-pw".into());
     let auth = Auth::Basic { user, password };
-    let (client, books) = super::carddav::discover(&url, &auth)
+    let found = super::carddav::discover(&url, &auth)
         .await
         .expect("découverte");
-    let ctx = client.base_url.to_string();
-    assert!(!books.is_empty(), "carnets trouvés depuis {ctx}");
+    let ctx = found.client.base_url.to_string();
+    assert!(
+        !found.collections.is_empty(),
+        "carnets trouvés depuis {ctx}"
+    );
 
     let account = |db: &SqlitePool| {
         let db = db.clone();

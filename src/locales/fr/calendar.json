@@ -197,5 +197,6 @@
     "requestBody": "Vous êtes invité(e) à « {{summary}} ».",
     "cancelSubject": "Annulé : {{summary}}",
     "cancelBody": "« {{summary}} » est annulé."
-  }
+  },
+  "add": "Ajouter un agenda"
 }

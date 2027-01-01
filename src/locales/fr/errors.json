@@ -247,7 +247,8 @@
       "unexpected": "Réponse inattendue du serveur JMAP",
       "unknown_mailbox": "Ce dossier est inconnu du serveur JMAP",
       "unreachable": "Le serveur JMAP est injoignable : {{detail}}",
-      "no_contacts": "Ce serveur JMAP ne propose pas de contacts."
+      "no_contacts": "Ce serveur JMAP ne propose pas de contacts.",
+      "no_calendars": "Ce serveur JMAP n'offre pas d'agendas."
     },
     "net": {
       "unreachable": "Le serveur {{host}} est injoignable : {{detail}}"
@@ -274,7 +275,9 @@
       "unreachable": "Le serveur est injoignable : {{detail}}",
       "refused": "Le serveur a refusé les identifiants.",
       "failed": "Le serveur a répondu par une erreur : {{detail}}",
-      "no_address_book": "Aucun carnet d'adresses n'a été trouvé sur ce serveur."
+      "no_address_book": "Aucun carnet d'adresses n'a été trouvé sur ce serveur.",
+      "no_calendar": "Aucun agenda n'a été trouvé sur ce serveur.",
+      "nothing_found": "Aucun carnet ni agenda n'a été trouvé sur ce serveur."
     },
     "sync": {
       "not_found": "Compte de synchronisation introuvable.",
@@ -284,9 +287,9 @@
       "password": "Un mot de passe est nécessaire."
     },
     "graph": {
-      "refused": "Microsoft a refusé l'accès aux contacts.",
+      "refused": "Microsoft a refusé l'accès aux contacts et aux agendas de ce compte.",
       "http": "Microsoft Graph a répondu {{status}}.",
-      "too_many_pages": "Trop de contacts à lire d'un coup."
+      "too_many_pages": "Trop d'éléments à lire d'un coup."
     },
     "calendar": {
       "event_not_found": "Événement introuvable",
@@ -304,7 +307,8 @@
       "url": "Lien invalide : {{url}}",
       "alarm": "Rappel invalide",
       "organizer": "{{email}} n’est pas l’une de vos adresses",
-      "organizer_gone": "Le compte de l’organisateur n’existe plus"
+      "organizer_gone": "Le compte de l’organisateur n’existe plus",
+      "not_ics": "Cette adresse ne sert pas d'agenda."
     }
   },
   "load": "Chargement impossible",
