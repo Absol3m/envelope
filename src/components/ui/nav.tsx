@@ -10,8 +10,9 @@ import { menuContentCls } from "./primitives";
 
 type Icon = NavItemData["icon"];
 
-/** Dépôt d'une conversation glissée depuis la liste : `onDrop` reçoit son identifiant. */
-export function NavItem({ icon: Icon, label, count, active, onClick, onDrop }: { icon: Icon; label: string; count?: number; active: boolean; onClick: () => void; onDrop?: (threadIds: number[]) => void }) {
+/** Dépôt d'une conversation glissée depuis la liste : `onDrop` reçoit son identifiant. `dot` : pastille de couleur
+ *  (un compte) à la place de l'icône. */
+export function NavItem({ icon: Icon, dot, label, count, active, onClick, onDrop }: { icon?: Icon; dot?: string; label: string; count?: number; active: boolean; onClick: () => void; onDrop?: (threadIds: number[]) => void }) {
   const [over, setOver] = useState(false);
   const accepts = (e: DragEvent) => onDrop !== undefined && e.dataTransfer.types.includes(DRAG_TYPE);
   return (
@@ -33,7 +34,8 @@ export function NavItem({ icon: Icon, label, count, active, onClick, onDrop }: {
         active ? "bg-active text-fg" : "text-muted hover:bg-hover hover:text-fg",
       )}
     >
-      <Icon size={16} strokeWidth={active ? 2.1 : 1.8} className={cn("shrink-0", active && "text-accent")} />
+      {Icon ? <Icon size={16} strokeWidth={active ? 2.1 : 1.8} className={cn("shrink-0", active && "text-accent")} />
+        : <span aria-hidden className="mx-[4px] h-2 w-2 shrink-0 rounded-full" style={{ background: dot }} />}
       <span className="flex-1 truncate max-[1100px]:hidden">{label}</span>
       {count ? <span className={cn("tnum text-[11px] font-semibold max-[1100px]:hidden", active ? "text-fg" : "text-faint")}>{count}</span> : null}
     </button>

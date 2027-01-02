@@ -61,5 +61,7 @@
   "mail": "Courrier",
   "calendar": "Agenda",
   "contacts": "Contacts",
-  "spaces": "Espaces"
+  "spaces": "Espaces",
+  "showAccounts": "Afficher les comptes de {{name}}",
+  "hideAccounts": "Masquer les comptes de {{name}}"
 }

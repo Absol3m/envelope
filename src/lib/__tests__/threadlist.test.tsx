@@ -54,4 +54,19 @@ describe("liste des conversations", () => {
     expect(list.getAttribute("aria-activedescendant")).toBe("thread-3");
     expect(host.querySelector("#thread-3")?.getAttribute("role")).toBe("option");
   });
+  it("vue de plusieurs comptes : pastille du compte sur chaque ligne ; un seul compte affiché : aucune", async () => {
+    const accounts = [{ id: "a", email: "a@x.fr" }, { id: "b", email: "b@y.fr" }] as ReturnType<typeof useMail.getState>["accounts"];
+    const threads = [summary(0), { ...summary(1), accountId: "b" }];
+    const render = async () => {
+      document.body.innerHTML = "";
+      const host = document.body.appendChild(document.createElement("div"));
+      await act(async () => { createRoot(host).render(createElement(TooltipProvider, null, createElement(ThreadList))); });
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+      return [...host.querySelectorAll('[role="option"] [role="img"]')].map((e) => e.getAttribute("title"));
+    };
+    useMail.setState({ backend: demoBackend, accounts, accountFilter: null, threads, hasMore: false, threadsLoading: false, ready: true, view: { kind: "role", role: "inbox" }, query: "", category: "all" });
+    expect(await render()).toEqual(["a@x.fr", "b@y.fr"]);
+    useMail.setState({ view: { kind: "role", role: "inbox", accountId: "a" }, threads: [summary(0)] });
+    expect(await render()).toEqual([]);
+  });
 });

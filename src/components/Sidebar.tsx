@@ -1,13 +1,15 @@
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
-import { Fragment, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { Bot, CalendarDays, Check, ChevronsUpDown, Clock, Download, Lock, Mail, ShieldCheck, TriangleAlert, FolderPlus, HardDrive, Inbox, Layers, MoreHorizontal, PenSquare, RefreshCw, Settings, UserPlus, Users } from "lucide-react";
+import { Fragment, lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Bot, CalendarDays, Check, ChevronRight, ChevronsUpDown, Clock, Download, Lock, Mail, ShieldCheck, TriangleAlert, FolderPlus, HardDrive, Inbox, Layers, MoreHorizontal, PenSquare, RefreshCw, Settings, UserPlus, Users } from "lucide-react";
 import type { DiskEncryption, FolderRow } from "@/lib/api";
 import { formatNumber, relativeTime } from "@/lib/format";
 import { useShallow } from "zustand/react/shallow";
 import { useComposer } from "@/lib/composer";
 import { loadComposer, loadContactsStore } from "@/lib/lazy";
 import { useMail, type AppModule } from "@/lib/store";
-import { LOCAL_ACCOUNT, accountLabel, folderTree, folderView, isDestination, NAV_MAILBOXES, NAV_SMART, sameView, type View, type NavItem as NavItemData } from "@/lib/views";
+import { accountColor, useAccountColors } from "@/lib/accountColor";
+import { pref } from "@/lib/pref";
+import { LOCAL_ACCOUNT, accountLabel, folderTree, folderView, isDestination, NAV_MAILBOXES, NAV_SMART, sameView, type Role, type View, type NavItem as NavItemData } from "@/lib/views";
 import { cn } from "@/lib/utils";
 import { dragRegion, isMac, isWindows, settingsLabel } from "@/lib/platform";
 import { installUpdate, useUpdate } from "@/lib/update";
@@ -184,16 +186,67 @@ function DiskEncryptionBadge() {
   );
 }
 
+const EXPANDED_KEY = "sidebarExpanded";
+/** Boîtes dépliées par compte (vue unifiée), gardées d'une session à l'autre ; la réception l'est d'abord. */
+function readExpanded(): Role[] {
+  const v = pref.json(EXPANDED_KEY, ["inbox"]);
+  return Array.isArray(v) ? v.filter((r): r is Role => typeof r === "string") : [];
+}
+
+/** Boîte de la vue unifiée et, dépliée, une entrée par compte (pastille de sa couleur), comme dans Mail. */
+function MailboxEntry({ item, count, accounts, open, onToggle, view, setView, onDrop, unreadOf }: {
+  item: NavItemData; count?: number; accounts: { id: string; email: string }[]; open: boolean; onToggle(): void;
+  view: View; setView(v: View): void; onDrop?: (ids: number[]) => void; unreadOf(accountId: string): number | undefined;
+}) {
+  const colors = useAccountColors((s) => s.chosen);
+  const all = useMail((s) => s.accounts);
+  const role = item.view.kind === "role" ? item.view.role : null;
+  return (
+    <>
+      <div className="relative">
+        {accounts.length > 0 && (
+          <button
+            aria-expanded={open} aria-label={t(open ? "sidebar:hideAccounts" : "sidebar:showAccounts", { name: item.label })} onClick={onToggle}
+            className="press absolute -left-[10px] top-1/2 -translate-y-1/2 rounded text-faint hover:text-fg max-[1100px]:hidden"
+          >
+            <ChevronRight size={10} className={cn("transition-transform", open && "rotate-90")} />
+          </button>
+        )}
+        <NavItem icon={item.icon} label={item.label} count={count} active={sameView(view, item.view)} onClick={() => setView(item.view)} onDrop={onDrop} />
+      </div>
+      {open && role && accounts.map((a) => {
+        const sub: View = { kind: "role", role, accountId: a.id };
+        return (
+          <Indent key={a.id} level={1} className="max-[1100px]:hidden">
+            <NavItem dot={accountColor(colors, all, a.id)} label={a.email} count={unreadOf(a.id)} active={sameView(view, sub)} onClick={() => setView(sub)} />
+          </Indent>
+        );
+      })}
+    </>
+  );
+}
+
 export function Sidebar() {
   const { module, accounts, folders, accountFilter, view, setView, setAccount, openSettings, backend, moveTo, moveToFolder, scheduledCount, setScheduledOpen, lockEnabled, lockNow } = useMail(useShallow((s) => ({ module: s.module, lockEnabled: (s.lock?.method ?? "off") !== "off", lockNow: s.lockNow, scheduledCount: s.scheduled.length, setScheduledOpen: s.setScheduledOpen, moveTo: s.moveTo, moveToFolder: s.moveToFolder, accounts: s.accounts, folders: s.folders, accountFilter: s.accountFilter, view: s.view, setView: s.setView, setAccount: s.setAccount, openSettings: s.openSettings, backend: s.backend })));
   const scoped = folders.filter((f) => f.accountId !== LOCAL_ACCOUNT && (!accountFilter || f.accountId === accountFilter));
   const localFolders = folders.filter((f) => f.accountId === LOCAL_ACCOUNT);
-  const unread = (role: string) => scoped.filter((f) => f.role === role).reduce((n, f) => n + f.unreadCount, 0);
+  /** Non lus d'une boîte : des comptes affichés, ou d'un seul. */
+  const unread = (role: string, accountId?: string) => scoped.filter((f) => f.role === role && (!accountId || f.accountId === accountId)).reduce((n, f) => n + f.unreadCount, 0);
   /** Boîtes où l'on peut déposer une conversation (archives, corbeille, spam, réception), sauf la vue affichée. */
   const dropFor = (v: View) => {
     const role = v.kind === "role" && isDestination(v.role) ? v.role : undefined;
     return role && !sameView(v, view) ? (ids: number[]) => moveTo(ids, role) : undefined;
   };
+  // Vue unifiée : chaque boîte se déplie en une entrée par compte, comme dans Mail.
+  const unified = !accountFilter && accounts.length > 1;
+  const [expanded, setExpanded] = useState(readExpanded);
+  const toggle = (role: Role) => {
+    const next = expanded.includes(role) ? expanded.filter((r) => r !== role) : [...expanded, role];
+    setExpanded(next);
+    pref.set(EXPANDED_KEY, JSON.stringify(next));
+  };
+  /** Rôles présents par compte (`compte:rôle`), calculés une fois par mise à jour des dossiers. */
+  const boxes = useMemo(() => new Set(folders.map((f) => `${f.accountId}:${f.role}`)), [folders]);
   /** Seuls la boîte de réception et « Non lus » affichent un compteur. */
   const countFor = (i: NavItemData) => (i.view.kind === "unread" || (i.view.kind === "role" && i.view.role === "inbox") ? unread("inbox") : undefined);
   const custom = scoped.filter((f) => f.role === null);
@@ -277,9 +330,17 @@ export function Sidebar() {
           <Suspense fallback={null}><ContactsNav /></Suspense>
         </nav>
       ) : <nav className="min-h-0 flex-1 space-y-px overflow-y-auto px-2.5 pb-3" aria-label={t("sidebar:folders")}>
-        {NAV_MAILBOXES.map((i) => (
-          <NavItem key={i.label} icon={i.icon} label={i.label} count={countFor(i)} active={sameView(view, i.view)} onClick={() => setView(i.view)} onDrop={dropFor(i.view)} />
-        ))}
+        {NAV_MAILBOXES.map((i) => {
+          const role = i.view.kind === "role" ? i.view.role : null;
+          if (!role) return <NavItem key={i.label} icon={i.icon} label={i.label} count={countFor(i)} active={sameView(view, i.view)} onClick={() => setView(i.view)} onDrop={dropFor(i.view)} />;
+          const subs = unified ? accounts.filter((a) => boxes.has(`${a.id}:${role}`)) : [];
+          return (
+            <MailboxEntry
+              key={i.label} item={i} count={countFor(i)} accounts={subs} open={subs.length > 0 && expanded.includes(role)} onToggle={() => toggle(role)}
+              view={view} setView={setView} onDrop={dropFor(i.view)} unreadOf={(id) => (role === "inbox" ? unread("inbox", id) : undefined)}
+            />
+          );
+        })}
 
         <p className="px-2.5 pb-1 pt-4 text-[10.5px] font-semibold uppercase tracking-wider text-faint max-[1100px]:hidden">{t("sidebar:smartViews")}</p>
         <div className="hidden pt-3 max-[1100px]:block" />

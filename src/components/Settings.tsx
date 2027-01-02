@@ -8,7 +8,9 @@ import { isTauri, type Account, type LockMethod, type McpInfo, type PgpAcceptanc
 import { senderLabel, senderOptions } from "@/lib/compose";
 import { relativeTime } from "@/lib/format";
 import { serverFilesSent } from "@/lib/views";
-import { serverDraftsEnabled, setServerDrafts } from "@/lib/composer";
+import { composeFrom, serverDraftsEnabled, setComposeFrom, setServerDrafts } from "@/lib/composer";
+import { accountColor, useAccountColors } from "@/lib/accountColor";
+import { SWATCHES } from "@/lib/colors";
 import { customName, FREE_FONTS, type FontPref } from "@/lib/font";
 import { sendNative } from "@/lib/notify";
 import { DndMenu, dndStatus, useMinute } from "./DndMenu";
@@ -69,6 +71,35 @@ function CopySentField({ account }: { account: Account }) {
       <span className="flex-1">{account.email}{byServer && <span className="block text-[12px] text-muted">{tr("settings:copySent.byServer")}</span>}</span>
       <Switch checked={byServer || account.copySent} onChange={(v) => void change(v)} label={tr("settings:copySent.label", { email: account.email })} />
     </label>
+  );
+}
+
+/** Couleur d'un compte : pastille de ses conversations dans la vue unifiée et de ses sous-boîtes. */
+function AccountColorField({ account, accounts }: { account: Account; accounts: Account[] }) {
+  const { chosen, setColor } = useAccountColors();
+  const current = accountColor(chosen, accounts, account.id);
+  return (
+    <div className="flex max-w-[420px] items-center gap-3 text-[13px]">
+      <span className="min-w-0 flex-1 truncate">{account.email}</span>
+      <div role="radiogroup" aria-label={tr("settings:accountColors.label", { email: account.email })} className="flex gap-1.5">
+        {SWATCHES.map((color, i) => (
+          <button key={color} role="radio" aria-checked={current === color} aria-label={tr("settings:accountColors.swatch", { n: i + 1 })} onClick={() => setColor(account.id, color)}
+            className={cn("press h-5 w-5 rounded-full ring-offset-2 ring-offset-bg", current === color && "ring-2 ring-fg/60")} style={{ background: color }} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Compte des nouveaux messages : celui de la boîte affichée (par défaut), ou toujours le même, comme dans Mail. */
+function ComposeFromField({ accounts }: { accounts: Account[] }) {
+  const [value, setValue] = useState(composeFrom);
+  const chosen = accounts.some((a) => a.id === value) ? value : "";
+  return (
+    <select aria-label={tr("settings:composeFrom.title")} value={chosen} onChange={(e) => { setValue(e.target.value); setComposeFrom(e.target.value); }} className={cn(inputCls, "h-8 w-full max-w-[420px] px-2 text-[13px]")}>
+      <option value="">{tr("settings:composeFrom.shown")}</option>
+      {accounts.map((a) => <option key={a.id} value={a.id}>{senderLabel(a.displayName, a.email)}</option>)}
+    </select>
   );
 }
 
@@ -197,6 +228,19 @@ function AccountsPanel() {
           {accounts.length === 0 && <li className="px-3.5 py-6 text-center text-[13px] text-muted">{tr("settings:noAccounts")}</li>}
         </ul>
       </Section>
+
+      {accounts.length > 1 && (
+        <>
+          <Section title={tr("settings:composeFrom.title")} hint={tr("settings:composeFrom.hint")}>
+            <ComposeFromField accounts={accounts} />
+          </Section>
+          <Section title={tr("settings:accountColors.title")} hint={tr("settings:accountColors.hint")}>
+            <div className="space-y-3">
+              {accounts.map((a) => <AccountColorField key={a.id} account={a} accounts={accounts} />)}
+            </div>
+          </Section>
+        </>
+      )}
 
       {accounts.length > 0 && (
         <Section title={tr("settings:signatures")} hint={tr("settings:signaturesHint")}>

@@ -28,10 +28,8 @@ export type NotifyScope = "none" | "priority" | "all";
 
 export function loadNotifyPrefs(): NotifyPrefs {
   const dnd = pref.get<string>("notify.dnd", "");
-  let quiet: QuietHours = { on: false, from: "22:00", to: "07:00" };
-  try {
-    quiet = { ...quiet, ...JSON.parse(pref.get("notify.quiet", "{}")) };
-  } catch { /* réglage illisible : valeurs par défaut */ }
+  const saved = pref.json("notify.quiet", {}); // illisible : valeurs par défaut
+  const quiet: QuietHours = { on: false, from: "22:00", to: "07:00", ...(saved && typeof saved === "object" ? saved : {}) };
   return {
     enabled: pref.get<string>("notifications", "on") === "on",
     dnd: dnd === "forever" ? Infinity : Number(dnd) || null,

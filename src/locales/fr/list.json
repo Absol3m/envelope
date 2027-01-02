@@ -29,5 +29,7 @@
   },
   "selectedCount_one": "{{count}} conversation",
   "selectedCount_other": "{{count}} conversations",
-  "pinned": "Épinglée"
+  "pinned": "Épinglée",
+  "account": "Compte : {{name}}",
+  "titleInAccount": "{{view}} — {{account}}"
 }

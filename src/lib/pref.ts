@@ -7,6 +7,14 @@ export const pref = {
       return fallback;
     }
   },
+  /** Valeur JSON, à valider par l'appelant ; absente ou illisible = `fallback`. */
+  json(key: string, fallback: unknown): unknown {
+    try {
+      return JSON.parse(pref.get(key, "")) as unknown;
+    } catch {
+      return fallback;
+    }
+  },
   set(key: string, value: string) {
     try {
       localStorage.setItem(`envelope.${key}`, value);

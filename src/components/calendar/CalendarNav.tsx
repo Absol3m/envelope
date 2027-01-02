@@ -3,7 +3,8 @@ import { ChevronLeft, ChevronRight, Download, Lock, Plus, Upload } from "lucide-
 import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Calendar } from "@/lib/api";
-import { CALENDAR_COLORS, calendarName, useCalendar, weekStart } from "@/lib/calendar";
+import { calendarName, useCalendar, weekStart } from "@/lib/calendar";
+import { SWATCHES } from "@/lib/colors";
 import { rangeOf } from "@/lib/calendarLayout";
 import { addDays, addMonths, asDate, nowIn, startOfMonth, systemTimeZone, timeZones, type Day } from "@/lib/days";
 import { dtf } from "@/lib/format";
@@ -132,7 +133,7 @@ function CalendarRow({ calendar: c, onRename }: { calendar: Calendar; onRename()
       {c.readOnly && <Lock size={12} className="shrink-0 text-faint" aria-label={tr("calendar:readOnly")} />}
       <ItemMenu label={tr("calendar:optionsFor", { name: calendarName(c) })}>
         <div className="flex flex-wrap gap-1.5 px-2.5 py-2" role="group" aria-label={tr("calendar:color")}>
-          {CALENDAR_COLORS.map((color) => (
+          {SWATCHES.map((color) => (
             <Dropdown.Item key={color} onSelect={() => void updateCalendar(c.id, { color })} aria-label={color}
               className={cn("h-5 w-5 cursor-default rounded-full outline-none ring-offset-2 ring-offset-elevated data-[highlighted]:ring-2 data-[highlighted]:ring-border", c.color === color && "ring-2 ring-fg/60")} style={{ background: color }} />
           ))}

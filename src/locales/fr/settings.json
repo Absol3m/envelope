@@ -250,5 +250,16 @@
     }
   },
   "pendingActions_one": "1 action faite hors ligne, transmise au serveur à la prochaine synchronisation",
-  "pendingActions_other": "{{count}} actions faites hors ligne, transmises au serveur à la prochaine synchronisation"
+  "pendingActions_other": "{{count}} actions faites hors ligne, transmises au serveur à la prochaine synchronisation",
+  "composeFrom": {
+    "title": "Envoyer les nouveaux messages depuis",
+    "hint": "Les réponses partent toujours du compte qui a reçu le message.",
+    "shown": "Compte de la boîte sélectionnée"
+  },
+  "accountColors": {
+    "title": "Couleurs des comptes",
+    "hint": "Repère les conversations de chaque compte dans les boîtes unifiées et ses entrées dans la barre latérale.",
+    "label": "Couleur de {{email}}",
+    "swatch": "Couleur {{n}}"
+  }
 }

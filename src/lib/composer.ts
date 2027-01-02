@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { attachmentError, draftFrom, forgotAttachment, draftFromQueued, draftFromServer, emptyDraft, knownAlias, isBlank, readAsBase64, toOutgoing, type ComposeMode, type Draft, type Recipient } from "./compose";
 import { scheduledAt } from "./format";
 import { pref } from "./pref";
-import { useMail } from "./store";
+import { scopeAccount, useMail, type State } from "./store";
 import { BackendError } from "./backendError";
 import { t } from "./i18n";
 
@@ -14,6 +14,19 @@ export const SAVE_DELAY_MS = 5000;
 
 export const serverDraftsEnabled = () => pref.get("serverDrafts", "on") === "on";
 export const setServerDrafts = (on: boolean) => pref.set("serverDrafts", on ? "on" : "off");
+
+/** Réglage « Envoyer les nouveaux messages depuis » : un compte, ou `""` (le compte de la boîte affichée). */
+export const composeFrom = () => pref.get<string>("composeFrom", "");
+export const setComposeFrom = (accountId: string) => pref.set("composeFrom", accountId);
+
+/** Compte d'un nouveau message : celui du réglage, sinon celui de la boîte affichée, sinon le premier (comme Mail). */
+export function newMessageAccount(s: Pick<State, "accounts" | "view" | "accountFilter">): string | undefined {
+  const known = (id: string | null): id is string => id !== null && s.accounts.some((a) => a.id === id);
+  const chosen = composeFrom();
+  if (known(chosen)) return chosen;
+  const shown = scopeAccount(s);
+  return known(shown) ? shown : s.accounts[0]?.id;
+}
 
 /** Forme écrite dans le stockage local : les pièces jointes (volumineuses) n'y sont pas, seuls leurs noms sont gardés. */
 const toSaved = (d: Draft): Draft => ({ ...d, attachments: [], lostAttachments: d.attachments.map((a) => a.name), pgpPassphrase: undefined, pgpAskPassphrase: undefined });
@@ -156,10 +169,10 @@ export const useComposer = create<ComposerState>((set, get) => {
     saved: readSaved(),
 
     compose(to = []) {
-      const { accounts, accountFilter } = useMail.getState();
-      const accountId = accountFilter ?? accounts[0]?.id;
+      const s = useMail.getState();
+      const accountId = newMessageAccount(s);
       if (!accountId) return toast(t("composer:addAccountFirst"), "error");
-      open({ ...emptyDraft(accountId, accounts.find((a) => a.id === accountId)?.signature), to });
+      open({ ...emptyDraft(accountId, s.accounts.find((a) => a.id === accountId)?.signature), to });
     },
 
     respond(mode) {

@@ -17,7 +17,8 @@ export type Destination = ServerDestination | "local";
 export const LOCAL_ACCOUNT = "local";
 
 export type View =
-  | { kind: "role"; role: Role }
+  /** `accountId` : la boîte d'un seul compte (sous-entrée dépliée de la vue unifiée). */
+  | { kind: "role"; role: Role; accountId?: string }
   | { kind: "starred" }
   | { kind: "unread" }
   | { kind: "attachments" }
@@ -65,14 +66,14 @@ const ALL = [...NAV_MAILBOXES, ...NAV_SMART];
 
 export function sameView(a: View, b: View): boolean {
   if (a.kind !== b.kind) return false;
-  if (a.kind === "role") return a.role === (b as typeof a).role;
+  if (a.kind === "role") return a.role === (b as typeof a).role && a.accountId === (b as typeof a).accountId;
   if (a.kind === "folder") return a.folderId === (b as typeof a).folderId;
   return true;
 }
 
 export const isInboxView = (v: View) => v.kind === "role" && v.role === "inbox";
 
-export const viewTitle = (v: View): string => (v.kind === "folder" ? v.name : ALL.find((i) => sameView(i.view, v))?.label ?? "");
+export const viewTitle = (v: View): string => (v.kind === "folder" ? v.name : ALL.find((i) => sameView(i.view, v.kind === "role" ? role(v.role) : v))?.label ?? "");
 
 export const GO_VIEWS: Record<string, View> = Object.fromEntries(ALL.filter((i) => i.go).map((i) => [i.go as string, i.view]));
 

@@ -8,7 +8,8 @@ import { useShallow } from "zustand/react/shallow";
 import type { ThreadSummary } from "@/lib/api";
 import { CATEGORY_LABELS, type Category } from "@/lib/categories";
 import { displayName, groupLabel, listDate } from "@/lib/format";
-import { dragIds, useMail, visibleThreads } from "@/lib/store";
+import { dragIds, scopeAccount, useMail, visibleThreads } from "@/lib/store";
+import { accountColor, useAccountColors } from "@/lib/accountColor";
 import { DESTINATIONS, destinationsFor, isEmptiableView, isInboxView, isPurgeView, placeOf, viewTitle, type Destination, type View } from "@/lib/views";
 import { cn } from "@/lib/utils";
 import { dragRegion } from "@/lib/platform";
@@ -25,6 +26,8 @@ interface RowProps {
   purge: boolean;
   /** Résultat de recherche : nom du dossier d'où vient la conversation. */
   folderName?: string;
+  /** Vue de plusieurs comptes : compte de la conversation (pastille de sa couleur). */
+  account?: { name: string; color: string };
   onDelete(id: number): void;
   onMove(id: number, to: Destination): void;
   onStar(id: number): void;
@@ -37,7 +40,7 @@ interface RowProps {
 /** Identifiant de la ligne dans le DOM : ancre de `aria-activedescendant` (la ligne peut ne pas être montée, la liste est fenêtrée). */
 const rowDomId = (threadId: number) => `thread-${threadId}`;
 
-const Row = memo(function Row({ t, selected, compact, previews, checked, onSelect, destinations, purge, folderName, onDelete, onMove, onStar, onToggleRead, pos, total }: RowProps) {
+const Row = memo(function Row({ t, selected, compact, previews, checked, onSelect, destinations, purge, folderName, account, onDelete, onMove, onStar, onToggleRead, pos, total }: RowProps) {
   const unread = t.unreadCount > 0;
   const active = selected || checked;
   const sender = displayName(t.fromName, t.fromAddr);
@@ -62,8 +65,9 @@ const Row = memo(function Row({ t, selected, compact, previews, checked, onSelec
       )}
     >
       {active && <span className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-accent" />}
-      <div className="flex w-2 shrink-0 items-start pt-[7px]">
-        {unread && <span aria-label={tr("list:unread")} className="h-2 w-2 rounded-full bg-accent shadow-[0_0_0_3px_var(--accent-soft)]" />}
+      <div className="flex w-2 shrink-0 flex-col items-center gap-[11px] pt-[7px]">
+        <span aria-label={unread ? tr("list:unread") : undefined} className={cn("h-2 w-2 rounded-full", unread && "bg-accent shadow-[0_0_0_3px_var(--accent-soft)]")} />
+        {account && <span role="img" aria-label={tr("list:account", { name: account.name })} title={account.name} className="h-1.5 w-1.5 rounded-full" style={{ background: account.color }} />}
       </div>
       {!compact && (
         <div className="pt-px">
@@ -164,8 +168,8 @@ function ReminderBadge({ t }: { t: ThreadSummary }) {
 }
 
 export function ThreadList() {
-  const { folders, view, category, query, selectedId, density, previews, threadsLoading, hasMore, threads, hiddenIds, checked, toggleCheck, rangeCheck, setCategory, loadMore, select, moveTo, deleteForever, emptyView, toggleStar, toggleRead } = useMail(
-    useShallow((s) => ({ folders: s.folders, view: s.view, category: s.category, query: s.query, selectedId: s.selectedId, density: s.density, previews: s.previews, threadsLoading: s.threadsLoading, hasMore: s.hasMore, threads: s.threads, hiddenIds: s.hiddenIds, checked: s.checked, toggleCheck: s.toggleCheck, rangeCheck: s.rangeCheck, setCategory: s.setCategory, loadMore: s.loadMore, select: s.select, moveTo: s.moveTo, deleteForever: s.deleteForever, emptyView: s.emptyView, toggleStar: s.toggleStar, toggleRead: s.toggleRead })),
+  const { accounts, accountFilter, folders, view, category, query, selectedId, density, previews, threadsLoading, hasMore, threads, hiddenIds, checked, toggleCheck, rangeCheck, setCategory, loadMore, select, moveTo, deleteForever, emptyView, toggleStar, toggleRead } = useMail(
+    useShallow((s) => ({ accounts: s.accounts, accountFilter: s.accountFilter, folders: s.folders, view: s.view, category: s.category, query: s.query, selectedId: s.selectedId, density: s.density, previews: s.previews, threadsLoading: s.threadsLoading, hasMore: s.hasMore, threads: s.threads, hiddenIds: s.hiddenIds, checked: s.checked, toggleCheck: s.toggleCheck, rangeCheck: s.rangeCheck, setCategory: s.setCategory, loadMore: s.loadMore, select: s.select, moveTo: s.moveTo, deleteForever: s.deleteForever, emptyView: s.emptyView, toggleStar: s.toggleStar, toggleRead: s.toggleRead })),
   );
   const scroller = useRef<HTMLDivElement>(null);
   /** Clic : ouvre ; Maj+clic : plage ; Cmd/Ctrl+clic : ajoute ou retire. */
@@ -179,6 +183,14 @@ export function ThreadList() {
   const destinations = useMemo(() => destinationsFor(view), [view]);
   const list = useMemo(() => visibleThreads({ threads, hiddenIds }), [threads, hiddenIds]);
   const isInbox = isInboxView(view) && !query.trim();
+  // Plusieurs comptes affichés : chaque ligne porte la pastille de son compte (objets stables pour `memo`).
+  const colors = useAccountColors((s) => s.chosen);
+  const rowAccounts = useMemo(() => {
+    const many = !scopeAccount({ view, accountFilter }) && accounts.length > 1;
+    return new Map(many ? accounts.map((a) => [a.id, { name: a.email, color: accountColor(colors, accounts, a.id) }]) : []);
+  }, [accounts, accountFilter, view, colors]);
+  const shownAccount = view.kind === "role" && view.accountId ? accounts.find((a) => a.id === view.accountId) : undefined;
+  const title = query.trim() ? tr("list:search") : shownAccount ? tr("list:titleInAccount", { view: viewTitle(view), account: shownAccount.email }) : viewTitle(view);
 
   // Non lus de l'onglet actif (la liste chargée ne contient que sa catégorie, filtrée par le moteur).
   const unread = useMemo(() => list.filter((t) => t.unreadCount > 0).length, [list]);
@@ -261,7 +273,7 @@ export function ThreadList() {
     <section className="flex h-full min-h-0 flex-col border-r border-border bg-bg-subtle" aria-label={tr("list:conversations")}>
       <header className="shrink-0 px-4 pt-3">
         <div {...dragRegion} className="flex h-[30px] items-baseline gap-2">
-          <h1 {...dragRegion} className="pointer-events-none text-[17px] font-semibold tracking-tight">{query.trim() ? tr("list:search") : viewTitle(view)}</h1>
+          <h1 {...dragRegion} className="pointer-events-none text-[17px] font-semibold tracking-tight">{title}</h1>
           {list.length > 0 && <span {...dragRegion} className="tnum pointer-events-none text-[12px] text-faint">{list.length}</span>}
           {isEmptiableView(view) && list.length > 0 && !query.trim() && (
             <button onClick={() => void emptyView()} className="press ml-auto rounded-md px-2 py-0.5 text-[12px] font-medium text-danger hover:bg-hover">
@@ -308,7 +320,7 @@ export function ThreadList() {
                   {r.kind === "h" ? (
                     <div className="bg-bg-subtle/90 px-5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-faint backdrop-blur-md">{r.label}</div>
                   ) : (
-                    <Row t={r.t} pos={r.pos} total={list.length} selected={r.t.id === selectedId} compact={compact} previews={previews} checked={checked.has(r.t.id)} onSelect={onRowClick} destinations={searching ? destinationsFor(placeOf(r.t, folders) ?? view) : destinations} purge={searching ? isPurgeView(placeOf(r.t, folders) ?? view) : purge} folderName={searching ? folders.find((f) => f.id === r.t.folderId)?.name : undefined} onDelete={deleteForever} onMove={moveTo} onStar={toggleStar} onToggleRead={toggleRead} />
+                    <Row t={r.t} pos={r.pos} total={list.length} selected={r.t.id === selectedId} compact={compact} previews={previews} checked={checked.has(r.t.id)} onSelect={onRowClick} destinations={searching ? destinationsFor(placeOf(r.t, folders) ?? view) : destinations} purge={searching ? isPurgeView(placeOf(r.t, folders) ?? view) : purge} folderName={searching ? folders.find((f) => f.id === r.t.folderId)?.name : undefined} account={rowAccounts.get(r.t.accountId)} onDelete={deleteForever} onMove={moveTo} onStar={toggleStar} onToggleRead={toggleRead} />
                   )}
                 </div>
               );

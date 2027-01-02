@@ -6,6 +6,7 @@ import { sameAddr } from "./utils";
 import { addDays, addMonths, calendarTz, dayOf, firstDayOfWeek, nowIn, systemTimeZone, wallAt, type Day } from "./days";
 import { locale, t as tr } from "./i18n";
 import { pref } from "./pref";
+import { SWATCHES } from "./colors";
 import { useMail } from "./store";
 import { fail, lastRequest, writer } from "./storeKit";
 
@@ -14,8 +15,6 @@ import { LIST_DAYS, rangeOf, type CalendarView } from "./calendarLayout";
 export type { CalendarView };
 const VIEWS: CalendarView[] = ["day", "week", "month", "list"];
 
-/** Couleurs proposées pour un agenda. */
-export const CALENDAR_COLORS = ["#3b82f6", "#8b5cf6", "#ec4899", "#ef4444", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#64748b"];
 
 const backend = () => useMail.getState().backend;
 const toast = (message: string) => useMail.getState().toast({ message });
@@ -243,7 +242,7 @@ export const useCalendar = create<CalendarState>((set, get) => {
     },
     async createCalendar(name) {
       const used = new Set(get().calendars.map((c) => c.color));
-      const color = CALENDAR_COLORS.find((c) => !used.has(c)) ?? CALENDAR_COLORS[get().calendars.length % CALENDAR_COLORS.length];
+      const color = SWATCHES.find((c) => !used.has(c)) ?? SWATCHES[get().calendars.length % SWATCHES.length];
       await mutate(() => backend().createCalendar(name, color), "calendar:saveFailed");
     },
     async updateCalendar(id, { name, color }) {

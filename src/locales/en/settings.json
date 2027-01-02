@@ -250,5 +250,16 @@
     }
   },
   "pendingActions_one": "1 action made offline, sent to the server at the next sync",
-  "pendingActions_other": "{{count}} actions made offline, sent to the server at the next sync"
+  "pendingActions_other": "{{count}} actions made offline, sent to the server at the next sync",
+  "composeFrom": {
+    "title": "Send new messages from",
+    "hint": "Replies always leave from the account that received the message.",
+    "shown": "Account of the selected mailbox"
+  },
+  "accountColors": {
+    "title": "Account colors",
+    "hint": "Marks each account's conversations in the unified mailboxes and its entries in the sidebar.",
+    "label": "Color of {{email}}",
+    "swatch": "Color {{n}}"
+  }
 }

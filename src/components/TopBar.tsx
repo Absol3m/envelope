@@ -5,7 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 import { followupOptions, scheduleOptions } from "@/lib/compose";
 import { useComposer } from "@/lib/composer";
 import { dragRegion } from "@/lib/platform";
-import { actionView, useMail, visibleThreads } from "@/lib/store";
+import { actionView, scopeAccount, useMail, visibleThreads } from "@/lib/store";
 import { DESTINATIONS, destinationsFor, isPurgeView } from "@/lib/views";
 import { SearchBox } from "./SearchBox";
 import { IconButton, menuItemCls, menuSeparatorCls } from "./ui/primitives";
@@ -71,7 +71,7 @@ export function TopBar() {
       )}
       {/* Le champ s'élargit au focus : de la place pour les opérateurs et leurs valeurs. */}
       <div className="ml-2 w-[220px] shrink-0 transition-[width] duration-200 focus-within:w-[320px]">
-        <SearchBox query={query} setQuery={setQuery} backend={backend} accountId={accountFilter} />
+        <SearchBox query={query} setQuery={setQuery} backend={backend} accountId={scopeAccount({ view, accountFilter })} />
       </div>
     </div>
   );

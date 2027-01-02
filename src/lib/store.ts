@@ -45,7 +45,7 @@ async function settleBatch<T>(items: readonly T[], run: (item: T) => Promise<unk
 
 export type AppModule = "mail" | "calendar" | "contacts";
 
-interface State {
+export interface State {
   backend: Backend;
   ready: boolean;
   needsOnboarding: boolean;
@@ -184,9 +184,13 @@ export function actionView(s: Pick<State, "view" | "query" | "threads" | "folder
 /** Navigation remise à zéro : état initial et entrée en démo partagent ces valeurs. */
 const NAV_RESET = { accountFilter: null, view: { kind: "role", role: "inbox" } as View, category: "all" as Category, query: "", selectedId: null, checked: NO_IDS, anchorId: null as number | null, hiddenIds: new Set<number>() as ReadonlySet<number> };
 
+/** Compte affiché : celui d'une sous-boîte dépliée de la vue unifiée, sinon le compte choisi (`null` : tous). */
+export const scopeAccount = (s: Pick<State, "view" | "accountFilter">): string | null => (s.view.kind === "role" && s.view.accountId) || s.accountFilter;
+
 function buildQuery(s: Pick<State, "view" | "accountFilter" | "query" | "category">): ThreadQuery {
   const q: ThreadQuery = { limit: PAGE };
-  if (s.accountFilter) q.accountId = s.accountFilter;
+  const account = scopeAccount(s);
+  if (account) q.accountId = account;
   // Une recherche couvre tous les dossiers (hors corbeille et spam, sauf `dans:`), quelle que soit la vue affichée.
   if (s.query.trim()) return { ...q, query: s.query.trim() };
   const v = s.view;
@@ -440,11 +444,15 @@ export const useMail = create<State>((set, get) => {
     },
 
     setView(view) {
-      set({ view, category: "all", query: "", selectedId: null });
+      // Une sous-boîte d'un compte appartient à la vue unifiée (voir `setAccount`).
+      const unified = view.kind === "role" && view.accountId ? { accountFilter: null } : {};
+      set({ view, ...unified, category: "all", query: "", selectedId: null });
       void refetchAndSelect();
     },
     setAccount(accountFilter) {
-      set({ accountFilter });
+      const v = get().view;
+      // Une sous-boîte d'un compte n'a de sens que dans la vue unifiée : on garde la boîte, pour le compte choisi.
+      set(v.kind === "role" && v.accountId ? { accountFilter, view: { kind: "role", role: v.role } } : { accountFilter });
       void refetchAndSelect();
     },
     setCategory(category) {
@@ -645,7 +653,8 @@ export const useMail = create<State>((set, get) => {
       const s = get();
       const view = s.view;
       if (!isEmptiableView(view)) return;
-      const folders = s.folders.filter((f) => f.role === view.role && (!s.accountFilter || f.accountId === s.accountFilter));
+      const account = scopeAccount(s);
+      const folders = s.folders.filter((f) => f.role === view.role && (!account || f.accountId === account));
       const what = view.role === "trash" ? tr("store:theTrash") : tr("store:theSpam");
       if (folders.length === 0 || !(await s.backend.confirm(tr("store:emptyConfirm", { what }), tr("store:empty")))) return;
       try {

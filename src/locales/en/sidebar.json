@@ -61,5 +61,7 @@
   "mail": "Mail",
   "calendar": "Calendar",
   "contacts": "Contacts",
-  "spaces": "Spaces"
+  "spaces": "Spaces",
+  "showAccounts": "Show accounts in {{name}}",
+  "hideAccounts": "Hide accounts in {{name}}"
 }
