@@ -3,4 +3,4 @@
 /**
  * Origine d'une détection de serveurs.
  */
-export type DiscoverySource = "builtin" | "autoconfig" | "ispdb" | "mx" | "guess";
+export type DiscoverySource = "builtin" | "autoconfig" | "ispdb" | "srv" | "mx" | "guess";

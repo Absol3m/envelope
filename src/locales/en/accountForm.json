@@ -3,6 +3,7 @@
     "builtin": "known provider",
     "autoconfig": "provider configuration",
     "ispdb": "Mozilla database (ISPDB)",
+    "srv": "domain's DNS records (SRV)",
     "mx": "domain's hosting provider",
     "guess": "guessed"
   },

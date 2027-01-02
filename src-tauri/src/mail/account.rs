@@ -213,6 +213,8 @@ pub enum DiscoverySource {
     Builtin,
     Autoconfig,
     Ispdb,
+    /// Enregistrements SRV du domaine (RFC 6186).
+    Srv,
     Mx,
     Guess,
 }

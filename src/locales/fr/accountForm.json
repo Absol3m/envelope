@@ -3,6 +3,7 @@
     "builtin": "fournisseur connu",
     "autoconfig": "configuration du fournisseur",
     "ispdb": "base Mozilla (ISPDB)",
+    "srv": "enregistrements DNS du domaine (SRV)",
     "mx": "fournisseur d'hébergement du domaine",
     "guess": "supposés"
   },

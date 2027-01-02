@@ -1,7 +1,9 @@
 //! Détection automatique des serveurs d'un compte, dans l'esprit de Thunderbird.
 //!
 //! Ordre : table intégrée → autoconfig publié par le domaine → base ISPDB de Mozilla →
-//! enregistrement MX (fournisseur qui héberge le domaine) → hypothèse `imap.<domaine>`.
+//! enregistrements SRV (RFC 6186, RFC 8314 ; après l'ISPDB, qui donne aussi l'identifiant et l'OAuth2, ce que
+//! le SRV ne dit pas) → enregistrement MX (fournisseur qui héberge le domaine) →
+//! hypothèse `imap.<domaine>`.
 //! Les fichiers `config-v1.1.xml` sont une entrée non fiable : hôtes, ports et domaine validés.
 //! Vie privée : l'interrogation d'ISPDB révèle le domaine (pas l'adresse) à Mozilla, comme Thunderbird.
 
@@ -11,6 +13,7 @@ use crate::error::{AppError, Result};
 use crate::mail::account::{self, Discovered, DiscoverySource, Security, ServerConfig};
 use crate::mail::oauth::OAuthProvider;
 use envelope_core::kinds::Provider;
+use hickory_resolver::proto::rr::{RData, RecordType};
 
 const ISPDB: &str = "https://autoconfig.thunderbird.net/v1.1";
 const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
@@ -57,10 +60,14 @@ pub async fn detect(email: &str) -> Result<Discovered> {
         format!("https://{domain}/.well-known/autoconfig/mail/config-v1.1.xml"),
         format!("{ISPDB}/{domain}"),
     ];
-    let (a, b, c) = tokio::join!(
+    // SRV et MX partent avec : réponses DNS rapides, et le repli ne paie pas deux attentes successives.
+    let resolver = resolver();
+    let (a, b, c, srv, mx) = tokio::join!(
         fetch_config(&urls[0], true, &domain, email),
         fetch_config(&urls[1], true, &domain, email),
         fetch_config(&urls[2], false, &domain, email),
+        srv_discover(resolver.as_ref(), &domain, email),
+        mx_registrable_domain(resolver.as_ref(), &domain),
     );
     if let Some(d) = a.or(b) {
         return Ok(with_source(d, DiscoverySource::Autoconfig));
@@ -68,8 +75,11 @@ pub async fn detect(email: &str) -> Result<Discovered> {
     if let Some(d) = c {
         return Ok(with_source(d, DiscoverySource::Ispdb));
     }
+    if let Some(d) = srv {
+        return Ok(d);
+    }
     // Domaine personnalisé hébergé chez un fournisseur : on regarde où pointe le MX.
-    if let Some(mx_domain) = mx_registrable_domain(&domain).await {
+    if let Some(mx_domain) = mx {
         if let Some(found) = builtin(&mx_domain, email, DiscoverySource::Mx) {
             return Ok(found);
         }
@@ -223,23 +233,125 @@ fn resolver() -> Option<hickory_resolver::TokioResolver> {
     .ok()
 }
 
-/// Domaine du premier MX (par préférence), réduit à son domaine enregistrable.
-async fn mx_registrable_domain(domain: &str) -> Option<String> {
-    let resolver = resolver()?;
-    let lookup = tokio::time::timeout(FETCH_TIMEOUT, resolver.mx_lookup(domain))
+/// Réponses d'une requête DNS, bornée par `FETCH_TIMEOUT` ; `None` sans résolveur, en cas d'échec ou d'attente.
+async fn dns_answers(
+    resolver: Option<&hickory_resolver::TokioResolver>,
+    name: String,
+    kind: hickory_resolver::proto::rr::RecordType,
+) -> Option<Vec<RData>> {
+    let lookup = tokio::time::timeout(FETCH_TIMEOUT, resolver?.lookup(name, kind))
         .await
         .ok()?
         .ok()?;
-    let best = lookup.answers().iter().min_by_key(|r| match &r.data {
-        hickory_resolver::proto::rr::RData::MX(mx) => mx.preference,
-        _ => u16::MAX,
-    })?;
-    let hickory_resolver::proto::rr::RData::MX(mx) = &best.data else {
-        return None;
-    };
-    let host = mx.exchange.to_utf8();
-    let host = host.trim_end_matches('.').to_lowercase();
+    Some(lookup.answers().iter().map(|r| r.data.clone()).collect())
+}
+
+/// Nom d'hôte d'un enregistrement, sans point final, en minuscules (vide pour la racine « . »).
+fn dns_host(name: &hickory_resolver::proto::rr::Name) -> String {
+    name.to_utf8().trim_end_matches('.').to_ascii_lowercase()
+}
+
+/// Domaine du premier MX (par préférence), réduit à son domaine enregistrable.
+async fn mx_registrable_domain(
+    resolver: Option<&hickory_resolver::TokioResolver>,
+    domain: &str,
+) -> Option<String> {
+    let answers = dns_answers(resolver, format!("{domain}."), RecordType::MX).await?;
+    let host = answers
+        .iter()
+        .filter_map(|r| match r {
+            RData::MX(mx) => Some(mx),
+            _ => None,
+        })
+        .min_by_key(|mx| mx.preference)
+        .map(|mx| dns_host(&mx.exchange))?;
     Some(registrable_domain(&host)).filter(|d| valid_hostname(d))
+}
+
+/// Enregistrement SRV lu (RFC 2782).
+struct SrvRecord {
+    priority: u16,
+    weight: u16,
+    port: u16,
+    /// Sans point final, en minuscules ; vide pour « . » (service non offert).
+    target: String,
+}
+
+/// Serveurs annoncés par les enregistrements SRV du domaine (RFC 6186) : IMAP et soumission SMTP, TLS direct
+/// préféré à STARTTLS (RFC 8314). Les deux sont nécessaires, sinon on passe à l'étape suivante. La cible vient
+/// du DNS, non authentifié : le certificat reste vérifié au nom de la cible et le formulaire l'affiche avant
+/// l'ajout du compte. Une cible connue de la table intégrée lui emprunte fournisseur et OAuth2.
+async fn srv_discover(
+    resolver: Option<&hickory_resolver::TokioResolver>,
+    domain: &str,
+    email: &str,
+) -> Option<Discovered> {
+    let (imaps, imap, submissions, submission) = tokio::join!(
+        srv_target(resolver, "imaps", domain),
+        srv_target(resolver, "imap", domain),
+        srv_target(resolver, "submissions", domain),
+        srv_target(resolver, "submission", domain),
+    );
+    let server = |tls: Option<(String, u16)>, starttls: Option<(String, u16)>| {
+        let (security, (host, port)) = tls
+            .map(|t| (Security::Tls, t))
+            .or_else(|| starttls.map(|t| (Security::Starttls, t)))?;
+        Some(ServerConfig {
+            host,
+            port,
+            security,
+        })
+    };
+    let imap = server(imaps, imap)?;
+    let smtp = server(submissions, submission)?;
+    let (provider, oauth) = builtin(&registrable_domain(&imap.host), email, DiscoverySource::Srv)
+        .map_or((Provider::Generic, None), |k| (k.provider, k.oauth));
+    Some(Discovered {
+        provider,
+        oauth,
+        imap,
+        smtp,
+        username: email.into(),
+        source: DiscoverySource::Srv,
+    })
+}
+
+/// Meilleure cible SRV d'un service (`_<service>._tcp.<domaine>`).
+async fn srv_target(
+    resolver: Option<&hickory_resolver::TokioResolver>,
+    service: &str,
+    domain: &str,
+) -> Option<(String, u16)> {
+    let answers = dns_answers(
+        resolver,
+        format!("_{service}._tcp.{domain}."),
+        RecordType::SRV,
+    )
+    .await?;
+    let records: Vec<SrvRecord> = answers
+        .iter()
+        .filter_map(|r| match r {
+            RData::SRV(s) => Some(SrvRecord {
+                priority: s.priority,
+                weight: s.weight,
+                port: s.port,
+                target: dns_host(&s.target),
+            }),
+            _ => None,
+        })
+        .collect();
+    best_srv(&records)
+}
+
+/// Cible à contacter parmi des enregistrements SRV : plus petite priorité, puis plus grand poids (ordre
+/// déterministe plutôt que le tirage pondéré de la RFC 2782 : un seul serveur est retenu pour le compte).
+/// Une cible « . » (vide ici) signifie que le service n'est pas offert (RFC 2782) : écartée comme invalide.
+fn best_srv(records: &[SrvRecord]) -> Option<(String, u16)> {
+    records
+        .iter()
+        .filter(|r| r.port != 0 && valid_hostname(&r.target))
+        .min_by_key(|r| (r.priority, std::cmp::Reverse(r.weight)))
+        .map(|r| (r.target.clone(), r.port))
 }
 
 /// Domaine enregistrable (« mx1.mail.ovh.net » → « ovh.net », « mail.example.co.uk » → « example.co.uk »),
@@ -355,6 +467,30 @@ mod tests {
     }
 
     #[test]
+    fn srv_picks_lowest_priority_then_highest_weight() {
+        let r = |priority, weight, port, target: &str| SrvRecord {
+            priority,
+            weight,
+            port,
+            target: target.into(),
+        };
+        let records = [
+            r(10, 50, 993, "backup.example.org"),
+            r(0, 10, 993, "imap2.example.org"),
+            r(0, 60, 993, "imap1.example.org"),
+        ];
+        assert_eq!(best_srv(&records), Some(("imap1.example.org".into(), 993)));
+        // Service non offert, port nul, cible hostile : rien à retenir.
+        assert_eq!(best_srv(&[r(0, 0, 0, "")]), None);
+        assert_eq!(best_srv(&[r(0, 0, 0, "imap.example.org")]), None);
+        assert_eq!(
+            best_srv(&[r(0, 0, 993, "evil.com/x"), r(5, 0, 143, "imap.example.org")]),
+            Some(("imap.example.org".into(), 143))
+        );
+        assert_eq!(best_srv(&[]), None);
+    }
+
+    #[test]
     fn hostname_validation() {
         assert!(valid_hostname("imap.example.org"));
         assert!(!valid_hostname("a/b.com"));
@@ -371,6 +507,7 @@ mod tests {
             "a@gmx.fr",
             "a@laposte.net",
             "a@zoho.com",
+            "a@fastmail.fm",
             "a@perdu-introuvable-xyz.fr",
         ] {
             match detect(email).await {
@@ -388,6 +525,16 @@ mod tests {
                 ),
                 Err(e) => println!("{email}: ERREUR {e}"),
             }
+        }
+        // Chemin SRV seul (ces domaines publient aussi un autoconfig, qui passe avant dans `detect`).
+        for domain in ["fastmail.com", "posteo.de"] {
+            let d = srv_discover(resolver().as_ref(), domain, &format!("a@{domain}")).await;
+            println!("SRV {domain:12} {d:?}");
+        }
+        // Chemin MX seul (domaines hébergés chez Google et OVH).
+        for domain in ["gitlab.com", "ovh.com"] {
+            let mx = mx_registrable_domain(resolver().as_ref(), domain).await;
+            println!("MX {domain:12} {mx:?}");
         }
     }
 }
