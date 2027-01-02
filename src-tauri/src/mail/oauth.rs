@@ -10,7 +10,7 @@ use std::time::Duration;
 use ts_rs::TS;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use envelope_core::kinds::Provider;
+use envelope_core::kinds::{Protocol, Provider};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -19,6 +19,9 @@ use tokio::net::TcpListener;
 use crate::clock::now;
 use crate::error::{AppError, Result};
 use crate::mail::secrets::{self, Secret};
+
+/// Courrier par Microsoft Graph : lire, ranger et marquer (`Mail.ReadWrite`), envoyer (`Mail.Send`).
+const GRAPH_MAIL_SCOPE: &str = "https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send offline_access openid email profile";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[ts(export, rename = "OAuthProviderId")]
@@ -46,6 +49,24 @@ impl OAuthProvider {
             _ => None,
         }
     }
+    /// Protocole d'un compte connecté par ce fournisseur : son API de courrier (API Gmail, Microsoft Graph).
+    pub fn api(self) -> Protocol {
+        match self {
+            Self::Google => Protocol::Gmail,
+            Self::Microsoft => Protocol::Graph,
+        }
+    }
+
+    /// Autorisations demandées pour le courrier d'un compte de ce protocole. Google : `https://mail.google.com/` vaut
+    /// pour IMAP comme pour l'API Gmail. Microsoft : un jeton ne vaut que pour une ressource, IMAP et SMTP
+    /// (`outlook.office.com`) ou Graph (`graph.microsoft.com`).
+    pub fn mail_scope(self, protocol: Protocol) -> &'static str {
+        match (self, protocol) {
+            (Self::Microsoft, Protocol::Graph) => GRAPH_MAIL_SCOPE,
+            _ => self.config().scope,
+        }
+    }
+
     /// Valeur à stocker dans `accounts.provider`.
     pub fn provider(self) -> Provider {
         match self {
@@ -197,16 +218,8 @@ fn random_token() -> String {
     )
 }
 
-/// Lance le flux complet. `open_browser` reçoit l'URL d'autorisation à ouvrir.
-pub async fn authorize(
-    provider: OAuthProvider,
-    open_browser: impl FnOnce(&str) -> Result<()>,
-) -> Result<Authorized> {
-    authorize_scoped(provider, provider.config().scope, open_browser).await
-}
-
-/// Même flux, pour d'autres autorisations que la messagerie (dépôt de fichiers : `share`), avec
-/// l'application déjà enregistrée. Jetons distincts de ceux du compte : la messagerie garde les siens.
+/// Flux complet pour ces autorisations, avec l'application déjà enregistrée : messagerie (`mail_scope`) ou dépôt de
+/// fichiers (`share`, jetons distincts de ceux du compte).
 pub async fn authorize_scoped(
     provider: OAuthProvider,
     scope: &'static str,

@@ -8,6 +8,7 @@
 
 use std::collections::HashSet;
 
+use envelope_core::kinds::Protocol;
 use envelope_core::role::FolderRole;
 use sqlx::SqlitePool;
 use tokio::sync::Mutex;
@@ -233,32 +234,32 @@ pub async fn create(
             Some(_) => Err(no_hierarchy()),
         };
     }
-    let jmap = crate::mail::account::get(pool, account_id).await?.protocol
-        == envelope_core::kinds::Protocol::Jmap;
+    let protocol = crate::mail::account::get(pool, account_id).await?.protocol;
     // Tout ce qui se vérifie en base, avant de toucher au serveur.
-    let plan = if jmap {
-        plan_mailbox(pool, account_id, parent_id, name).await?
-    } else {
-        plan_create(pool, account_id, parent_id, name).await?
+    let plan = match protocol {
+        Protocol::Imap => plan_create(pool, account_id, parent_id, name).await?,
+        _ => plan_mailbox(pool, account_id, parent_id, name, protocol).await?,
     };
     let _guard = actions.lock().await;
     let mut remote = Remote::open(pool, account_id).await?;
     let r = match &mut remote {
         Remote::Imap(s) => run_create(s, pool, plan).await,
-        Remote::Jmap(c) => run_mailbox(c, pool, plan).await,
+        remote => run_mailbox(remote, pool, plan).await,
     };
     remote.release(); // un refus du serveur (NO) laisse la session utilisable
     r
 }
 
-/// Boîte JMAP à créer : nom libre (le chemin l'échappe), parent désigné par son identifiant.
+/// Dossier à créer hors IMAP, parent désigné par son identifiant : boîte JMAP ou dossier Graph (nom libre, le chemin
+/// l'échappe), libellé Gmail (le chemin est le nom complet du libellé : « / » y créerait des niveaux, il est refusé).
 async fn plan_mailbox(
     pool: &SqlitePool,
     account_id: &str,
     parent_id: Option<i64>,
     name: &str,
+    protocol: Protocol,
 ) -> Result<NewFolder> {
-    let name = clean_name(name, &[])?;
+    let (leaf, name) = remote_leaf(name, protocol)?;
     let (path, parent) = match parent_id {
         Some(id) => {
             let p = folder(pool, id).await?;
@@ -269,12 +270,9 @@ async fn plan_mailbox(
                 )));
             }
             let parent = p.remote_id.ok_or_else(no_hierarchy)?;
-            (
-                format!("{}{}{}", p.path, jmap::DELIMITER, jmap::escape(&name)),
-                Some(parent),
-            )
+            (format!("{}{}{leaf}", p.path, jmap::DELIMITER), Some(parent))
         }
-        None => (jmap::escape(&name), None),
+        None => (leaf, None),
     };
     ensure_free(pool, account_id, &path).await?;
     Ok(NewFolder {
@@ -286,9 +284,14 @@ async fn plan_mailbox(
     })
 }
 
-async fn run_mailbox(c: &mut jmap::Client, pool: &SqlitePool, plan: NewFolder) -> Result<i64> {
+async fn run_mailbox(remote: &mut Remote, pool: &SqlitePool, plan: NewFolder) -> Result<i64> {
     let (parent, name) = plan.mailbox.as_ref().ok_or_else(no_hierarchy)?;
-    let id = c.create_mailbox(parent.as_deref(), name, None).await?;
+    let id = match remote {
+        Remote::Jmap(c) => c.create_mailbox(parent.as_deref(), name, None).await?,
+        Remote::Graph(c) => c.create_folder(parent.as_deref(), name).await?,
+        Remote::Gmail(c) => c.create_label(&plan.path).await?,
+        Remote::Imap(_) => return Err(no_hierarchy()),
+    };
     Ok(sqlx::query_scalar(
         "INSERT INTO folders (account_id, path, name, delimiter, remote_id) VALUES (?,?,?,?,?) RETURNING id",
     )
@@ -301,6 +304,17 @@ async fn run_mailbox(c: &mut jmap::Client, pool: &SqlitePool, plan: NewFolder) -
     .await?)
 }
 
+/// Dossier désigné par un identifiant (hors IMAP) : dernier niveau du chemin et nom affiché. Libellé Gmail : le nom tel
+/// quel, sans « / » (voir `plan_mailbox`) ; ailleurs, le nom échappé.
+fn remote_leaf(name: &str, protocol: Protocol) -> Result<(String, String)> {
+    if protocol == Protocol::Gmail {
+        let name = clean_name(name, &[jmap::DELIMITER])?;
+        return Ok((name.clone(), name));
+    }
+    let name = clean_name(name, &[])?;
+    Ok((jmap::escape(&name), name))
+}
+
 /// Renommage préparé : chemins avant et après (même parent), et nom affiché après.
 struct Rename {
     from: String,
@@ -308,12 +322,16 @@ struct Rename {
     name: String,
 }
 
-async fn plan_rename(pool: &SqlitePool, f: &Folder, name: &str) -> Result<Option<Rename>> {
+async fn plan_rename(
+    pool: &SqlitePool,
+    f: &Folder,
+    name: &str,
+    protocol: Protocol,
+) -> Result<Option<Rename>> {
     ensure_personal(f)?;
     let (parent, _) = imap::split(&f.path, f.delimiter());
     let (leaf, name) = if f.remote_id.is_some() {
-        let name = clean_name(name, &[])?;
-        (jmap::escape(&name), name)
+        remote_leaf(name, protocol)?
     } else {
         let leaf = server_name(name, f.delimiter())?;
         let name = decode_mutf7(&leaf);
@@ -350,6 +368,14 @@ async fn run_rename(
             let id = f.remote_id.as_deref().ok_or_else(no_hierarchy)?;
             c.rename_mailbox(id, &r.name).await?;
         }
+        Remote::Graph(c) => {
+            let id = f.remote_id.as_deref().ok_or_else(no_hierarchy)?;
+            c.rename_folder(id, &r.name).await?;
+        }
+        Remote::Gmail(c) => {
+            let id = f.remote_id.as_deref().ok_or_else(no_hierarchy)?;
+            c.rename_label_tree(id, &r.from, &r.to).await?;
+        }
     }
     let mut tx = pool.begin().await?;
     sqlx::query("UPDATE folders SET path = ?, name = ? WHERE id = ?")
@@ -384,7 +410,10 @@ pub async fn rename(
     if f.account_id == LOCAL_ID {
         return local::rename_folder(pool, folder_id, name).await;
     }
-    let Some(plan) = plan_rename(pool, &f, name).await? else {
+    let protocol = crate::mail::account::get(pool, &f.account_id)
+        .await?
+        .protocol;
+    let Some(plan) = plan_rename(pool, &f, name, protocol).await? else {
         return Ok(());
     };
     let _guard = actions.lock().await;
@@ -426,14 +455,9 @@ async fn run_delete(
 ) -> Result<()> {
     match remote {
         Remote::Imap(session) => {
-            let count = session.status(&f.path, "(MESSAGES)").await?.exists;
-            if count > 0 {
-                return Err(AppError::Invalid(msg!(
-                    "local.folder_not_empty",
-                    "this folder contains {count} messages: empty it first",
-                    count = count
-                )));
-            }
+            ensure_empty(i64::from(
+                session.status(&f.path, "(MESSAGES)").await?.exists,
+            ))?;
             session.delete(&f.path).await?;
             let _ = session.unsubscribe(&f.path).await;
         }
@@ -441,6 +465,17 @@ async fn run_delete(
         Remote::Jmap(c) => {
             let id = f.remote_id.as_deref().ok_or_else(no_hierarchy)?;
             c.destroy_mailbox(id).await?;
+        }
+        // Graph et Gmail supprimeraient un dossier plein (messages mis à la corbeille, ou libellé retiré) : vérifié ici.
+        Remote::Graph(c) => {
+            let id = f.remote_id.as_deref().ok_or_else(no_hierarchy)?;
+            ensure_empty(c.folder_total(id).await?)?;
+            c.delete_folder(id).await?;
+        }
+        Remote::Gmail(c) => {
+            let id = f.remote_id.as_deref().ok_or_else(no_hierarchy)?;
+            ensure_empty(c.label_total(id).await?)?;
+            c.delete_label(id).await?;
         }
     }
     // Lignes restées en base (dossier vidé ailleurs depuis la synchro) : parties en cascade, conversations recalculées.
@@ -457,6 +492,18 @@ async fn run_delete(
         .execute(pool)
         .await?;
     ingest::refresh_threads(pool, &threads).await
+}
+
+/// Un dossier à supprimer doit être vide (selon le serveur : la base peut être en retard).
+fn ensure_empty(count: i64) -> Result<()> {
+    if count > 0 {
+        return Err(AppError::Invalid(msg!(
+            "local.folder_not_empty",
+            "this folder contains {count} messages: empty it first",
+            count = count
+        )));
+    }
+    Ok(())
 }
 
 /// Supprime le dossier s'il est vide (sur le serveur, pas seulement en base) et sans sous-dossier.
@@ -530,7 +577,10 @@ mod tests {
         assert!(create(r.imap(), None, "Projets").await.is_err()); // déjà là
 
         let f = folder(&pool, projets).await.unwrap();
-        let plan = plan_rename(&pool, &f, "Clients").await.unwrap().unwrap();
+        let plan = plan_rename(&pool, &f, "Clients", Protocol::Imap)
+            .await
+            .unwrap()
+            .unwrap();
         run_rename(&mut r, &pool, projets, &f, plan).await.unwrap();
         assert_eq!(path(projets).await.unwrap(), "Clients");
         assert_eq!(path(annee).await.unwrap(), "Clients/&AMk-t&AOk- 2026");
@@ -585,6 +635,8 @@ mod tests {
         assert!(folder(&pool, projets).await.is_err());
 
         let inbox = folder(&pool, inbox).await.unwrap();
-        assert!(plan_rename(&pool, &inbox, "Autre").await.is_err()); // dossier à rôle
+        assert!(plan_rename(&pool, &inbox, "Autre", Protocol::Imap)
+            .await
+            .is_err()); // dossier à rôle
     }
 }

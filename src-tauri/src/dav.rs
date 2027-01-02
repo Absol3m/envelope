@@ -122,14 +122,24 @@ impl tower_service::Service<Request<String>> for Http {
 
 /// Corps d'une réponse, lu au plus jusqu'à `MAX_BODY`.
 pub async fn read_body(resp: &mut reqwest::Response) -> std::result::Result<Vec<u8>, HttpError> {
+    read_capped(resp, MAX_BODY)
+        .await?
+        .ok_or(HttpError::TooLarge)
+}
+
+/// Corps d'une réponse, au plus `limit` octets ; `None` au-delà (rien n'est gardé).
+pub async fn read_capped(
+    resp: &mut reqwest::Response,
+    limit: usize,
+) -> std::result::Result<Option<Vec<u8>>, reqwest::Error> {
     let mut buf = Vec::new();
     while let Some(chunk) = resp.chunk().await? {
-        if buf.len() + chunk.len() > MAX_BODY {
-            return Err(HttpError::TooLarge);
+        if buf.len() + chunk.len() > limit {
+            return Ok(None);
         }
         buf.extend_from_slice(&chunk);
     }
-    Ok(buf)
+    Ok(Some(buf))
 }
 
 fn http_client() -> Result<&'static reqwest::Client> {

@@ -64,9 +64,11 @@ pub struct Account {
     pub display_name: Option<String>,
     pub provider: Provider,
     pub auth_kind: AuthKind,
-    /// IMAP/SMTP, ou JMAP (les champs `imap_*` et `smtp_*` n'y servent pas : voir `jmap_url`).
+    /// IMAP/SMTP, JMAP, API Gmail ou Microsoft Graph (hors IMAP, les champs `imap_*` et `smtp_*` ne servent qu'à
+    /// l'affichage).
     pub protocol: Protocol,
-    /// Ressource de session JMAP (`https://…/.well-known/jmap`), pour un compte JMAP.
+    /// Ressource de session JMAP (`https://…/.well-known/jmap`), pour un compte JMAP ; pour l'API Gmail ou Graph, adresse
+    /// de l'API quand ce n'est pas celle du fournisseur (serveur d'essai).
     pub jmap_url: Option<String>,
     /// Le secret JMAP est un jeton d'API (`Authorization: Bearer`), pas un mot de passe (`Basic`).
     #[serde(skip)]
@@ -101,8 +103,8 @@ pub struct Account {
 impl Account {
     /// Le serveur range lui-même un message envoyé dans « Envoyés » (Gmail) : y déposer une copie ferait un doublon.
     pub fn server_files_sent(&self) -> bool {
-        // JMAP : l'envoi (`EmailSubmission`) range lui-même le message dans « Envoyés ».
-        self.protocol == Protocol::Jmap || self.provider.files_sent_itself()
+        // Hors IMAP, l'envoi (`EmailSubmission` de JMAP, API Gmail, Graph) range lui-même le message dans « Envoyés ».
+        self.protocol != Protocol::Imap || self.provider.files_sent_itself()
     }
 
     /// Filtres du serveur par ManageSieve possibles (JMAP : `SieveScript/*`, RFC 9661, pas encore pris en charge).
@@ -397,6 +399,7 @@ pub struct NewAccountRow<'a> {
     pub username: &'a str,
     pub imap: &'a ServerConfig,
     pub smtp: &'a ServerConfig,
+    pub protocol: Protocol,
     pub jmap: Option<JmapEndpoint<'a>>,
 }
 
@@ -426,7 +429,7 @@ pub async fn insert(pool: &SqlitePool, r: &NewAccountRow<'_>) -> Result<()> {
     .bind(&smtp.host)
     .bind(smtp.port as i64)
     .bind(smtp.security)
-    .bind(if r.jmap.is_some() { Protocol::Jmap } else { Protocol::Imap })
+    .bind(r.protocol)
     .bind(r.jmap.map(|j| j.url))
     .bind(r.jmap.is_some_and(|j| j.bearer))
     .execute(pool)
@@ -462,6 +465,7 @@ pub struct NewAccountSpec<'a> {
     pub username: &'a str,
     pub imap: &'a ServerConfig,
     pub smtp: &'a ServerConfig,
+    pub protocol: Protocol,
     pub jmap: Option<JmapEndpoint<'a>>,
     /// Mot de passe ou jetons OAuth2 ; le mode d'authentification en découle.
     pub secret: Secret,
@@ -494,6 +498,7 @@ pub async fn create(pool: &SqlitePool, spec: NewAccountSpec<'_>) -> Result<Accou
             username: spec.username,
             imap: spec.imap,
             smtp: spec.smtp,
+            protocol: spec.protocol,
             jmap: spec.jmap,
         },
     )
@@ -537,6 +542,7 @@ pub async fn create_jmap(
                 username,
                 imap: &server,
                 smtp: &server,
+                protocol: Protocol::Jmap,
                 jmap: Some(JmapEndpoint { url, bearer }),
                 secret: Secret::Password(password.clone()),
             },
@@ -782,6 +788,48 @@ pub async fn delete(pool: &SqlitePool, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Change le protocole d'un compte : le courrier rangé (dossiers, messages, état de synchro, copies d'envoyés en
+/// attente) part et sera relu par le nouveau protocole ; réglages, alias, règles et identifiants restent. Refusé tant que
+/// des actions faites hors ligne attendent (elles désignent les messages de l'ancien protocole).
+pub async fn switch_protocol(pool: &SqlitePool, id: &str, protocol: Protocol) -> Result<()> {
+    if crate::mail::pending::waiting(pool, id).await? {
+        return Err(switch_waiting());
+    }
+    let threads: std::collections::HashSet<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT thread_id FROM messages WHERE account_id = ? AND thread_id IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect();
+    let mut tx = pool.begin().await?;
+    for table in ["messages", "folders", "sync_state", "pending_append"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM {table} WHERE account_id = ?"
+        )))
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query(
+        "UPDATE accounts SET protocol = ?, sync_status = 'idle', sync_error = NULL WHERE id = ?",
+    )
+    .bind(protocol)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    crate::mail::ingest::refresh_threads(pool, &threads).await
+}
+
+pub fn switch_waiting() -> AppError {
+    AppError::Invalid(msg!(
+        "account.switch_pending",
+        "actions made offline are still waiting to be sent: try again once they are"
+    ))
+}
+
 /// Supprime un compte : sa ligne (et ce qui en dépend) puis ses secrets du trousseau.
 pub async fn remove(pool: &SqlitePool, id: &str) -> Result<()> {
     delete(pool, id).await?;
@@ -802,6 +850,39 @@ mod tests {
         pool
     }
 
+    /// Passer à l'API : le courrier rangé part (il sera relu), les réglages et alias restent ; pas tant que des
+    /// actions faites hors ligne attendent.
+    #[tokio::test]
+    async fn changement_de_protocole() {
+        let pool = pool_with_account().await;
+        for q in [
+            "INSERT INTO folders (id,account_id,path,name,role) VALUES (9,'a','INBOX','INBOX','inbox')",
+            "INSERT INTO messages (account_id,folder_id,uid,subject,from_addr,date) VALUES ('a',9,1,'s','x@y.fr','2027-01-01T00:00:00Z')",
+            "INSERT INTO identities (account_id,email) VALUES ('a','alias@x.fr')",
+            "INSERT INTO sync_state (account_id,kind,state) VALUES ('a','Email','1')",
+            "INSERT INTO pending_actions (account_id,step,created_at) VALUES ('a','{}',0)",
+        ] {
+            sqlx::query(q).execute(&pool).await.unwrap();
+        }
+        assert!(switch_protocol(&pool, "a", Protocol::Gmail).await.is_err());
+        sqlx::query("DELETE FROM pending_actions")
+            .execute(&pool)
+            .await
+            .unwrap();
+        switch_protocol(&pool, "a", Protocol::Gmail).await.unwrap();
+        let a = get(&pool, "a").await.unwrap();
+        assert_eq!(a.protocol, Protocol::Gmail);
+        assert_eq!(a.identities.len(), 1);
+        let left: i64 = sqlx::query_scalar(
+            "SELECT (SELECT COUNT(*) FROM messages WHERE account_id = 'a') + (SELECT COUNT(*) FROM folders WHERE account_id = 'a') \
+             + (SELECT COUNT(*) FROM sync_state WHERE account_id = 'a')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(left, 0);
+    }
+
     /// Les colonnes fermées se relisent en types forts (compte local compris) ; une valeur inconnue est refusée à
     /// l'écriture (déclencheurs de la migration 0028) au lieu de casser la relecture.
     #[tokio::test]
@@ -819,6 +900,7 @@ mod tests {
                 username: "me@gmail.com",
                 imap: &imap,
                 smtp: &smtp,
+                protocol: Protocol::Gmail,
                 jmap: None,
             },
         )
@@ -918,6 +1000,7 @@ mod tests {
                 username: "me",
                 imap: &server,
                 smtp: &server,
+                protocol: Protocol::Imap,
                 jmap: None,
                 secret,
             };

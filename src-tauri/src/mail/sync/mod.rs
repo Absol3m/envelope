@@ -2,11 +2,18 @@
 //!
 //! Tronc commun ici (démarrage, arrêt, reprise après erreur avec délai croissant, état affiché, règles et
 //! notifications après chaque passe, rangement d'un message reçu) ; le dialogue avec le serveur a une boucle par
-//! protocole : `imap` (UID, IDLE, CONDSTORE) et `jmap` (états et `Email/changes`). Chacune commence ses passes par la
-//! file des actions faites hors ligne (`mail::pending`).
+//! protocole : `imap` (UID, IDLE, CONDSTORE), les protocoles suivis par état (`state` : JMAP et son `Email/changes`, API
+//! Gmail et son historique) et `graph` (changements par dossier). Chacune commence ses passes par la file des actions
+//! faites hors ligne (`mail::pending`).
 
+#[cfg(test)]
+mod gmail_tests;
+mod graph;
+#[cfg(test)]
+mod graph_tests;
 mod imap;
 mod jmap;
+pub mod state;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -34,6 +41,8 @@ pub const OVERSIZE_BYTES: u32 = 50 * 1024 * 1024;
 /// la synchro courante (nouveaux messages, demandes manuelles).
 const BACKFILL_BATCH: i64 = 100;
 const BACKFILL_BUDGET: Duration = Duration::from_secs(15);
+/// Comptes suivis par état (JMAP, API Gmail, Graph) : entre deux passes sans nouvelles du serveur, 60 s, ou une demande.
+const POLL: Duration = Duration::from_secs(60);
 const FULL_SYNC_EVERY: Duration = Duration::from_secs(10 * 60);
 const MIN_BACKOFF_SECS: u64 = 5;
 const MAX_BACKOFF_SECS: u64 = 300;
@@ -262,6 +271,26 @@ impl Ctx {
         });
     }
 
+    /// Non lus de ces dossiers recalculés.
+    async fn refresh_unread(&self, folders: &[FolderRec]) -> Result<()> {
+        for f in folders {
+            ingest::refresh_folder_unread(&self.pool, f.id).await?;
+        }
+        Ok(())
+    }
+
+    /// Fin d'une série de lots d'historique : conversations et non lus recalculés, avancement pour l'interface.
+    async fn end_backfill(
+        &self,
+        touched: &HashSet<i64>,
+        folders: &[FolderRec],
+        more: bool,
+    ) -> Result<()> {
+        ingest::refresh_threads(&self.pool, touched).await?;
+        self.refresh_unread(folders).await?;
+        self.report_backfill(more).await
+    }
+
     /// Avancement de l'historique rapatrié, pour l'interface (`more` : il en reste).
     async fn report_backfill(&self, more: bool) -> Result<()> {
         let (remaining, total): (i64, i64) = sqlx::query_as(
@@ -319,6 +348,8 @@ async fn run_account(ctx: Ctx) {
             Ok(acct) => match acct.protocol {
                 Protocol::Imap => imap::session_loop(&ctx, acct, &mut failures).await,
                 Protocol::Jmap => jmap::session_loop(&ctx, acct, &mut failures).await,
+                Protocol::Gmail => gmail_loop(&ctx, acct, &mut failures).await,
+                Protocol::Graph => graph::session_loop(&ctx, acct, &mut failures).await,
             },
             Err(e) => Err(e),
         };
@@ -337,6 +368,15 @@ async fn run_account(ctx: Ctx) {
         }
         failures = failures.saturating_add(1);
     }
+}
+
+/// Synchro par l'API Gmail : la synchro suivie par état (`state`), avec `users.history.list`.
+async fn gmail_loop(ctx: &Ctx, acct: account::Account, failures: &mut u32) -> Result<()> {
+    ctx.set_status(SyncStatus::Syncing, None).await;
+    let cred = account::resolve_credential(&acct).await?;
+    let client = crate::mail::gmail::Client::new(&acct, &cred)?;
+    client.check().await?;
+    state::run(&client, ctx, failures).await
 }
 
 /// Décode l'UTF-7 modifié des noms de dossiers IMAP (RFC 3501 §5.1.3) : `Envoy&AOk-s` → `Envoyés`.

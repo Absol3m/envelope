@@ -23,7 +23,8 @@
     "account": {
       "not_oauth": "Ce compte n'utilise pas OAuth2",
       "signature_too_long": "Signature trop longue (2000 caractères)",
-      "no_known_servers": "Fournisseur sans serveurs connus : {{domain}}"
+      "no_known_servers": "Fournisseur sans serveurs connus : {{domain}}",
+      "switch_pending": "Des actions faites hors ligne attendent encore d'être envoyées : réessayez une fois qu'elles le sont."
     },
     "oauth": {
       "empty_client_id": "Identifiant client vide",
@@ -289,7 +290,9 @@
     "graph": {
       "refused": "Microsoft a refusé l'accès aux contacts et aux agendas de ce compte.",
       "http": "Microsoft Graph a répondu {{status}}.",
-      "too_many_pages": "Trop d'éléments à lire d'un coup."
+      "too_many_pages": "Trop d'éléments à lire d'un coup.",
+      "mail_denied": "Microsoft a refusé l'accès au courrier : l'application OAuth doit avoir les autorisations Mail.ReadWrite et Mail.Send (Microsoft Graph).",
+      "too_many_folders": "Trop de dossiers à lire d'un coup."
     },
     "calendar": {
       "event_not_found": "Événement introuvable",
@@ -310,7 +313,20 @@
       "organizer_gone": "Le compte de l’organisateur n’existe plus",
       "not_ics": "Cette adresse ne sert pas d'agenda."
     },
-    "account.password_refused": "Ce fournisseur n'accepte plus de mot de passe des applications de messagerie : connectez-vous avec son compte."
+    "account.password_refused": "Ce fournisseur n'accepte plus de mot de passe des applications de messagerie : connectez-vous avec son compte.",
+    "api": {
+      "oauth_required": "{{service}} demande un compte connecté auprès de son fournisseur (connexion avec Google ou Microsoft).",
+      "unexpected": "Réponse inattendue de {{service}}.",
+      "refused": "{{service}} a refusé l'autorisation du compte : reconnectez le compte.",
+      "not_found": "{{service}} ne connaît pas (ou plus) cet élément.",
+      "busy": "{{service}} est occupé ou indisponible ({{status}}) : nouvel essai plus tard.",
+      "http": "{{service}} a répondu {{status}}.",
+      "too_large": "La réponse du serveur est trop volumineuse.",
+      "unknown_folder": "Ce dossier est inconnu du serveur."
+    },
+    "gmail": {
+      "api_disabled": "L'API Gmail n'est pas activée dans le projet Google Cloud de votre application OAuth : activez-la dans la console Google Cloud (API et services › Bibliothèque › Gmail API), puis réessayez."
+    }
   },
   "load": "Chargement impossible",
   "action": "Action impossible",

@@ -11,11 +11,13 @@ import type { SyncStatus } from "./SyncStatus";
  */
 export type Account = { id: string, email: string, displayName: string | null, provider: Provider, authKind: AuthKind, 
 /**
- * IMAP/SMTP, ou JMAP (les champs `imap_*` et `smtp_*` n'y servent pas : voir `jmap_url`).
+ * IMAP/SMTP, JMAP, API Gmail ou Microsoft Graph (hors IMAP, les champs `imap_*` et `smtp_*` ne servent qu'à
+ * l'affichage).
  */
 protocol: Protocol, 
 /**
- * Ressource de session JMAP (`https://…/.well-known/jmap`), pour un compte JMAP.
+ * Ressource de session JMAP (`https://…/.well-known/jmap`), pour un compte JMAP ; pour l'API Gmail ou Graph, adresse
+ * de l'API quand ce n'est pas celle du fournisseur (serveur d'essai).
  */
 jmapUrl: string | null, username: string, imapHost: string, imapPort: number, imapSecurity: Security, smtpHost: string, smtpPort: number, smtpSecurity: Security, lastSyncAt: string | null, syncStatus: SyncStatus, syncError: string | null, signature: string, 
 /**

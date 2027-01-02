@@ -261,5 +261,18 @@
     "hint": "Repère les conversations de chaque compte dans les boîtes unifiées et ses entrées dans la barre latérale.",
     "label": "Couleur de {{email}}",
     "swatch": "Couleur {{n}}"
+  },
+  "protocol": {
+    "jmap": "JMAP",
+    "gmail": "API Gmail",
+    "graph": "Microsoft Graph",
+    "oauth2": "OAuth2 (IMAP)"
+  },
+  "toApi": {
+    "gmail": "Passer à l'API Gmail",
+    "graph": "Passer à Microsoft Graph",
+    "hint": "Vrais libellés et synchronisation plus rapide. Vos réglages restent ; le courrier est téléchargé à nouveau.",
+    "confirm": "Faire passer {{email}} à {{api}} ? Vos réglages, alias et règles restent ; le courrier est téléchargé à nouveau depuis le serveur.",
+    "done": "{{email}} utilise maintenant {{api}}"
   }
 }

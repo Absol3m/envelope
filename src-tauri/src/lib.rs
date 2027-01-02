@@ -263,6 +263,7 @@ pub fn run() {
             commands::add_account,
             commands::add_oauth_account,
             commands::reconnect_oauth_account,
+            commands::convert_account_to_api,
             commands::detect_servers,
             commands::registrable_domain,
             commands::open_external,

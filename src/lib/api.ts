@@ -203,6 +203,8 @@ export interface Backend {
   addOAuthAccount(provider: OAuthProviderId, email: string): Promise<Account>;
   /** Renouvelle l'autorisation d'un compte OAuth2 (jeton expiré ou révoqué). */
   reconnectOAuthAccount(accountId: string): Promise<void>;
+  /** Fait passer un compte Google ou Microsoft connecté en IMAP à l'API de son fournisseur (API Gmail, Microsoft Graph). */
+  convertAccountToApi(accountId: string): Promise<Account>;
   detectServers(email: string): Promise<Detected>;
   oauthStatus(): Promise<OAuthStatus>;
   setOAuthClient(provider: OAuthProviderId, clientId: string, clientSecret?: string): Promise<void>;
@@ -444,6 +446,7 @@ export const tauriBackend: Backend = {
   addAccount: (input) => invoke("add_account", { input }),
   addOAuthAccount: (provider, email) => invoke("add_oauth_account", { provider, email }),
   reconnectOAuthAccount: (id) => invoke("reconnect_oauth_account", { id }),
+  convertAccountToApi: (id) => invoke("convert_account_to_api", { id }),
   detectServers: (email) => invoke("detect_servers", { email }),
   oauthStatus: () => invoke("oauth_status"),
   setOAuthClient: (provider, clientId, clientSecret) => invoke("set_oauth_client", { provider, clientId, clientSecret }),

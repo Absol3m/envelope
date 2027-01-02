@@ -141,7 +141,13 @@ const SIEVE_PROVIDERS: ReadonlySet<Provider> = new Set<Provider>(["infomaniak", 
 export const sieveAccounts = <A extends { provider: Provider; protocol: Protocol }>(accounts: readonly A[]): A[] =>
   accounts.filter((a) => a.protocol === "imap" && SIEVE_PROVIDERS.has(a.provider));
 /** Le serveur range lui-même les envoyés : même règle que `Account::server_files_sent` côté moteur. */
-export const serverFilesSent = (a: { provider: Provider; protocol: Protocol }): boolean => a.provider === "gmail" || a.protocol === "jmap";
+export const serverFilesSent = (a: { provider: Provider; protocol: Protocol }): boolean => a.provider === "gmail" || a.protocol !== "imap";
+/** API du fournisseur vers laquelle un compte connecté en IMAP peut passer : même règle que la commande
+ *  `convert_account_to_api` (compte Google ou Microsoft connecté par OAuth). */
+export const apiTarget = (a: { provider: Provider; protocol: Protocol; authKind: string }): "gmail" | "graph" | null => {
+  if (a.protocol !== "imap" || a.authKind !== "oauth2") return null;
+  return a.provider === "gmail" ? "gmail" : a.provider === "outlook" ? "graph" : null;
+};
 /** Libellés proposés pour ces comptes : dossiers personnels du serveur des comptes à libellés. */
 export const labelTargets = (folders: readonly FolderRow[], accountIds: ReadonlySet<string>, labelled: ReadonlySet<string>): FolderRow[] =>
   moveTargets(folders, accountIds).filter((f) => labelled.has(f.accountId));

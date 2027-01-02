@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FolderRow } from "../api";
-import { destinationsFor, folderTree, isEmptiableView, isPurgeView, LOCAL_ACCOUNT, placeOf, type View } from "../views";
+import { apiTarget, destinationsFor, folderTree, isEmptiableView, isPurgeView, LOCAL_ACCOUNT, placeOf, serverFilesSent, type View } from "../views";
 
 const inbox: View = { kind: "role", role: "inbox" };
 const localFolder: View = { kind: "folder", folderId: 9, name: "Clients", local: true };
@@ -35,5 +35,21 @@ describe("dossiers du serveur en arbre", () => {
     // Ordre reçu du moteur : par nom. « Clients 2 » ne s'intercale pas entre « Clients » et son sous-dossier.
     const tree = folderTree([f(2, "2026", 1), f(1, "Clients", null), f(3, "Clients 2", null), f(4, "Q1", 2), f(5, "Vieux", 99)]);
     expect(tree.map(({ folder, level }) => `${level}:${folder.name}`)).toEqual(["0:Clients", "1:2026", "2:Q1", "0:Clients 2", "0:Vieux"]);
+  });
+});
+
+describe("API des fournisseurs", () => {
+  it("seul un compte Google ou Microsoft connecté en IMAP par OAuth peut passer à l'API", () => {
+    const imap = { protocol: "imap", authKind: "oauth2" } as const;
+    expect(apiTarget({ ...imap, provider: "gmail" })).toBe("gmail");
+    expect(apiTarget({ ...imap, provider: "outlook" })).toBe("graph");
+    expect(apiTarget({ ...imap, provider: "icloud" })).toBeNull();
+    expect(apiTarget({ ...imap, provider: "gmail", authKind: "password" })).toBeNull();
+    expect(apiTarget({ protocol: "gmail", authKind: "oauth2", provider: "gmail" })).toBeNull();
+  });
+
+  it("hors IMAP, le serveur range lui-même les envoyés", () => {
+    expect(serverFilesSent({ provider: "outlook", protocol: "graph" })).toBe(true);
+    expect(serverFilesSent({ provider: "outlook", protocol: "imap" })).toBe(false);
   });
 });

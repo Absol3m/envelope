@@ -261,5 +261,18 @@
     "hint": "Marks each account's conversations in the unified mailboxes and its entries in the sidebar.",
     "label": "Color of {{email}}",
     "swatch": "Color {{n}}"
+  },
+  "protocol": {
+    "jmap": "JMAP",
+    "gmail": "Gmail API",
+    "graph": "Microsoft Graph",
+    "oauth2": "OAuth2 (IMAP)"
+  },
+  "toApi": {
+    "gmail": "Switch to the Gmail API",
+    "graph": "Switch to Microsoft Graph",
+    "hint": "Real labels and faster sync. Your settings stay; the mail is downloaded again.",
+    "confirm": "Switch {{email}} to {{api}}? Your settings, aliases and rules stay; the mail is downloaded again from the server.",
+    "done": "{{email}} now uses {{api}}"
   }
 }

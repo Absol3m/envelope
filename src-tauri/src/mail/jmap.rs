@@ -21,7 +21,7 @@ use url::Url;
 
 use crate::error::{AppError, Result};
 use crate::mail::account::{Account, Credential};
-use crate::mail::remote::{Flag, Msg, Place};
+use crate::mail::remote::{remote_ids, Flag, Msg, Place};
 use crate::mail::smtp::Sealed;
 
 const CORE: &str = "urn:ietf:params:jmap:core";
@@ -297,15 +297,6 @@ pub(crate) fn mailbox_id(place: &Place) -> Result<&str> {
             "this folder isn't known to the JMAP server"
         ))
     })
-}
-
-/// Identifiants JMAP des messages, sans doublon.
-fn email_ids(msgs: &[Msg]) -> Vec<String> {
-    let mut seen = HashSet::new();
-    msgs.iter()
-        .filter_map(|m| m.remote_id.clone())
-        .filter(|id| seen.insert(id.clone()))
-        .collect()
 }
 
 impl Client {
@@ -690,7 +681,7 @@ impl Client {
         };
         let value = if on { json!(true) } else { Value::Null };
         self.patch_all(
-            &email_ids(msgs),
+            &remote_ids(msgs),
             patch([(pointer("keywords", keyword), value)]),
         )
         .await
@@ -700,7 +691,7 @@ impl Client {
     /// qui n'est dans aucune autre boîte est alors détruit.
     pub async fn move_to(&self, msgs: &[Msg], from: &Place, to: Option<&Place>) -> Result<()> {
         let from = mailbox_id(from)?;
-        let ids = email_ids(msgs);
+        let ids = remote_ids(msgs);
         match to {
             Some(to) => {
                 let p = patch([
@@ -735,7 +726,7 @@ impl Client {
 
     pub async fn add_to(&self, msgs: &[Msg], to: &Place) -> Result<()> {
         let p = patch([(pointer("mailboxIds", mailbox_id(to)?), json!(true))]);
-        self.patch_all(&email_ids(msgs), p).await
+        self.patch_all(&remote_ids(msgs), p).await
     }
 
     pub async fn empty(&self, at: &Place) -> Result<()> {
@@ -779,7 +770,7 @@ impl Client {
             blob_id: String,
         }
         let blobs: HashMap<String, String> = self
-            .get::<Blob>(&email_ids(msgs), &["id", "blobId"])
+            .get::<Blob>(&remote_ids(msgs), &["id", "blobId"])
             .await?
             .into_iter()
             .map(|b| (b.id, b.blob_id))
@@ -981,25 +972,35 @@ pub fn escape(name: &str) -> String {
 /// Délimiteur des chemins de dossiers JMAP (voir `escape`).
 pub const DELIMITER: &str = "/";
 
-/// Chemin de chaque boîte (noms de ses ancêtres échappés, joints par `/`), par identifiant. Une boucle de parents
-/// (serveur incohérent) s'arrête au premier retour.
+/// Chemin de chaque boîte (noms de ses ancêtres échappés, joints par `/`), par identifiant.
 pub fn paths(boxes: &[Mailbox]) -> HashMap<String, String> {
-    let by_id: HashMap<&str, &Mailbox> = boxes.iter().map(|b| (b.id.as_str(), b)).collect();
-    boxes
+    tree_paths(boxes, |b| (&b.id, &b.name, b.parent_id.as_deref()))
+}
+
+/// Chemin de chaque élément d'un arbre de dossiers (JMAP, Graph) donné à plat : noms de ses ancêtres échappés, joints
+/// par `DELIMITER`, par identifiant. `node` : identifiant, nom, parent. Un parent absent de la liste est la racine ; une
+/// boucle de parents (serveur incohérent) s'arrête au premier retour.
+pub fn tree_paths<T>(
+    items: &[T],
+    node: impl Fn(&T) -> (&str, &str, Option<&str>),
+) -> HashMap<String, String> {
+    let by_id: HashMap<&str, &T> = items.iter().map(|i| (node(i).0, i)).collect();
+    items
         .iter()
-        .map(|b| {
-            let mut parts = vec![escape(&b.name)];
-            let mut seen = HashSet::from([b.id.as_str()]);
-            let mut parent = b.parent_id.as_deref();
+        .map(|item| {
+            let (id, name, mut parent) = node(item);
+            let mut parts = vec![escape(name)];
+            let mut seen = HashSet::from([id]);
             while let Some(p) = parent.and_then(|id| by_id.get(id)) {
-                if !seen.insert(p.id.as_str()) {
+                let (pid, pname, pparent) = node(p);
+                if !seen.insert(pid) {
                     break;
                 }
-                parts.push(escape(&p.name));
-                parent = p.parent_id.as_deref();
+                parts.push(escape(pname));
+                parent = pparent;
             }
             parts.reverse();
-            (b.id.clone(), parts.join(DELIMITER))
+            (id.to_string(), parts.join(DELIMITER))
         })
         .collect()
 }

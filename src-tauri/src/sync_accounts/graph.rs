@@ -1,7 +1,6 @@
 //! Appels à Microsoft Graph, communs aux contacts et aux agendas : adresse de base (celle de Microsoft, ou d'un
 //! serveur d'essai), jeton OAuth, adresses vérifiées, réponses bornées.
 
-use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use reqwest::header::IF_MATCH;
 use reqwest::{Method, StatusCode};
 use serde_json::Value;
@@ -27,10 +26,7 @@ pub fn failed(status: StatusCode) -> AppError {
     }
 }
 
-/// Identifiant Graph (venu du serveur) dans un chemin.
-pub fn segment(id: &str) -> String {
-    utf8_percent_encode(id, NON_ALPHANUMERIC).to_string()
-}
+pub use crate::mail::rest::segment;
 
 pub struct Api {
     base: String,
@@ -59,19 +55,6 @@ impl Api {
         self
     }
 
-    /// Adresse vérifiée : sous la base de l'API (les liens `nextLink` / `deltaLink` viennent du serveur).
-    fn url(&self, path_or_link: &str) -> Result<String> {
-        let url = if path_or_link.starts_with("http") {
-            path_or_link.to_string()
-        } else {
-            format!("{}{path_or_link}", self.base)
-        };
-        if !url.starts_with(&self.base) || crate::tls::secure_url(&url).is_none() {
-            return Err(crate::dav::insecure(&url));
-        }
-        Ok(url)
-    }
-
     pub async fn send(
         &self,
         method: Method,
@@ -81,7 +64,7 @@ impl Api {
     ) -> Result<(StatusCode, Value)> {
         // Même client que JMAP (certificats vérifiés par le système, délais) ; jeton marqué sensible.
         let mut req = crate::mail::jmap::http_client()?
-            .request(method, self.url(path)?)
+            .request(method, crate::mail::rest::under(&self.base, path)?)
             .bearer_auth(&self.token);
         if let Some(e) = etag {
             req = req.header(IF_MATCH, e);

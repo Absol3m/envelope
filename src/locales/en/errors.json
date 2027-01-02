@@ -23,7 +23,8 @@
     "account": {
       "not_oauth": "This account doesn't use OAuth2",
       "signature_too_long": "Signature too long (2000 characters)",
-      "no_known_servers": "No known servers for provider: {{domain}}"
+      "no_known_servers": "No known servers for provider: {{domain}}",
+      "switch_pending": "Actions made offline are still waiting to be sent: try again once they are."
     },
     "oauth": {
       "empty_client_id": "Client ID is empty",
@@ -289,7 +290,9 @@
     "graph": {
       "refused": "Microsoft refused access to this account's contacts and calendars.",
       "http": "Microsoft Graph answered {{status}}.",
-      "too_many_pages": "Too many items to read at once."
+      "too_many_pages": "Too many items to read at once.",
+      "mail_denied": "Microsoft refused access to the mail: the OAuth application needs the Mail.ReadWrite and Mail.Send permissions (Microsoft Graph).",
+      "too_many_folders": "Too many folders to read at once."
     },
     "calendar": {
       "event_not_found": "Event not found",
@@ -310,7 +313,20 @@
       "organizer_gone": "The organizer's account no longer exists",
       "not_ics": "This address doesn't serve a calendar."
     },
-    "account.password_refused": "This provider no longer accepts passwords from mail apps: sign in with its account instead."
+    "account.password_refused": "This provider no longer accepts passwords from mail apps: sign in with its account instead.",
+    "api": {
+      "oauth_required": "{{service}} needs the account to be connected with its provider (sign in with Google or Microsoft).",
+      "unexpected": "Unexpected answer from {{service}}.",
+      "refused": "{{service}} refused the account's authorization: reconnect the account.",
+      "not_found": "{{service}} doesn't know this item (anymore).",
+      "busy": "{{service}} is busy or unavailable ({{status}}): it will be retried.",
+      "http": "{{service}} answered {{status}}.",
+      "too_large": "The server's answer is too large.",
+      "unknown_folder": "This folder isn't known to the server."
+    },
+    "gmail": {
+      "api_disabled": "The Gmail API isn't enabled in the Google Cloud project of your OAuth application: enable it in the Google Cloud console (APIs & Services › Library › Gmail API), then try again."
+    }
   },
   "load": "Couldn't load",
   "action": "Action failed",

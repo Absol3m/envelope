@@ -56,7 +56,7 @@ export const baseAccount = (over: Partial<Account> = {}): Account => ({ id: "a",
 
 const ACCOUNTS: Account[] = [
   baseAccount({ id: "pro", email: "alex@atelier-nord.fr", displayName: "Alex Morel", username: "alex@atelier-nord.fr", lastSyncAt: ago(2), signature: "Alex Morel\nAtelier Nord", identities: [{ id: 1, name: "Atelier Nord", email: "contact@atelier-nord.fr", signature: "" }] }),
-  baseAccount({ id: "perso", email: "alex.morel@example.com", displayName: "Alex Morel", provider: "gmail", authKind: "oauth2", username: "alex.morel@example.com", lastSyncAt: ago(2) }),
+  baseAccount({ id: "perso", email: "alex.morel@example.com", displayName: "Alex Morel", provider: "gmail", authKind: "oauth2", protocol: "gmail", username: "alex.morel@example.com", lastSyncAt: ago(2) }),
 ];
 
 const ROLES = ["inbox", "drafts", "sent", "archive", "junk", "trash"] as const;
@@ -412,6 +412,7 @@ export const demoBackend: Backend = {
   addAccount: () => Promise.reject(new Error(t("demo:unavailable"))),
   addOAuthAccount: () => Promise.reject(new Error(t("demo:unavailable"))),
   reconnectOAuthAccount: () => Promise.reject(new Error(t("demo:unavailable"))),
+  convertAccountToApi: () => Promise.reject(new Error(t("demo:unavailable"))),
   detectServers: (email) => {
     const domain = email.split("@")[1]?.toLowerCase() ?? "";
     const tls = (host: string, port: number) => ({ host, port, security: "tls" as const });

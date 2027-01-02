@@ -1,488 +1,133 @@
-//! Synchronisation JMAP d'un compte (RFC 8620 §5, RFC 8621).
-//!
-//! Boîtes : relues à chaque passe (`Mailbox/get`, quelques dizaines d'objets), reconnues par leur identifiant (un
-//! renommage ne change pas le dossier). Messages : la première fois, les `INITIAL_WINDOW` plus récents de chaque boîte,
-//! puis l'historique par lots ; ensuite `Email/changes` depuis l'état gardé (`jmap_state`) : créés, modifiés (boîtes,
-//! mots-clés), détruits. Un message dans plusieurs boîtes a une ligne par boîte (même `remote_id`) ; son brut n'est
-//! téléchargé qu'une fois. Entre deux passes : 60 s d'attente, ou une demande (notifications poussées : à venir).
-
-use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+//! Synchronisation JMAP d'un compte (RFC 8620 §5, RFC 8621) : la synchro suivie par état (`state`), avec
+//! `Mailbox/get`, `Email/query`, `Email/changes` et `Email/get` (notifications poussées : à venir).
 
 use envelope_core::kinds::SyncStatus;
-use envelope_core::role::FolderRole;
 use serde::Deserialize;
 #[cfg(test)]
 use serde_json::Value;
-use sqlx::SqlitePool;
 
-use super::{
-    store_incoming, synced_folders, Ctx, FolderRec, FreshMail, Incoming, Store, BACKFILL_BATCH,
-    BACKFILL_BUDGET, INITIAL_WINDOW, OVERSIZE_BYTES,
-};
-use crate::error::Result;
+use super::state::{self, Changes, Fetch, Meta, Page, RemoteBox, Source};
+use super::Ctx;
+use crate::error::{AppError, Result};
 use crate::mail::account::{self, Account};
 use crate::mail::jmap::{self, Client, EmailMeta, CANNOT_CALCULATE_CHANGES, META};
-use crate::mail::{ingest, rawstore};
-
-const POLL: Duration = Duration::from_secs(60);
 
 pub(super) async fn session_loop(ctx: &Ctx, acct: Account, failures: &mut u32) -> Result<()> {
     ctx.set_status(SyncStatus::Syncing, None).await;
     let cred = account::resolve_credential(&acct).await?;
     let client = Client::open_fresh(&acct, &cred).await?;
-    *failures = 0; // connexion OK
-    loop {
-        ctx.begin_pass().await;
-        let folders = sync_mailboxes(&client, ctx).await?;
-        let mut touched = HashSet::new();
-        let mut fresh = Vec::new();
-        let new_messages = sync_emails(&client, ctx, &folders, &mut touched, &mut fresh).await?;
-        for f in &folders {
-            ingest::refresh_folder_unread(&ctx.pool, f.id).await?;
-        }
-        ctx.finish_pass(&touched, fresh, new_messages).await?;
-        if backfill(&client, ctx, &folders).await? {
-            continue; // historique : un lot de plus, puis on repasse par les nouveautés
-        }
-        ctx.wait(POLL).await;
-    }
+    state::run(&client, ctx, failures).await
 }
 
-/// Relit les boîtes : les disparues partent (avec leurs messages), les autres sont créées ou mises à jour.
-async fn sync_mailboxes(client: &Client, ctx: &Store) -> Result<Vec<FolderRec>> {
-    let boxes = client.mailboxes().await?;
-    let paths = jmap::paths(&boxes);
-    let ids: Vec<&str> = boxes.iter().map(|b| b.id.as_str()).collect();
-    let ids_json = serde_json::to_string(&ids)?;
-    // Conversations qui perdent des messages avec une boîte supprimée : recalculées une fois les messages partis.
-    let gone: HashSet<i64> = sqlx::query_scalar(
-        "SELECT DISTINCT m.thread_id FROM messages m JOIN folders f ON f.id = m.folder_id \
-         WHERE f.account_id = ? AND f.remote_id NOT IN (SELECT value FROM json_each(?)) AND m.thread_id IS NOT NULL",
-    )
-    .bind(&ctx.account_id)
-    .bind(&ids_json)
-    .fetch_all(&ctx.pool)
-    .await?
-    .into_iter()
-    .collect();
-    let mut tx = ctx.pool.begin().await?;
-    sqlx::query(
-        "DELETE FROM folders WHERE account_id = ? AND remote_id NOT IN (SELECT value FROM json_each(?))",
-    )
-    .bind(&ctx.account_id)
-    .bind(&ids_json)
-    .execute(&mut *tx)
-    .await?;
-    // Chemins d'abord écartés : deux boîtes qui échangent leurs noms ne heurtent pas l'unicité (compte, chemin).
-    sqlx::query("UPDATE folders SET path = char(1) || remote_id WHERE account_id = ? AND remote_id IS NOT NULL")
-        .bind(&ctx.account_id)
-        .execute(&mut *tx)
-        .await?;
-    for b in &boxes {
-        let path = &paths[&b.id];
-        let updated = sqlx::query(
-            "UPDATE folders SET path = ?, name = ?, role = ?, delimiter = ?, total_count = ? \
-             WHERE account_id = ? AND remote_id = ?",
-        )
-        .bind(path)
-        .bind(&b.name)
-        .bind(b.folder_role())
-        .bind(jmap::DELIMITER)
-        .bind(b.total_emails)
-        .bind(&ctx.account_id)
-        .bind(&b.id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        if updated == 0 {
-            sqlx::query(
-                "INSERT INTO folders (account_id, path, name, role, delimiter, remote_id, total_count) \
-                 VALUES (?,?,?,?,?,?,?)",
-            )
-            .bind(&ctx.account_id)
-            .bind(path)
-            .bind(&b.name)
-            .bind(b.folder_role())
-            .bind(jmap::DELIMITER)
-            .bind(&b.id)
-            .bind(b.total_emails)
-            .execute(&mut *tx)
-            .await?;
-        }
-    }
-    tx.commit().await?;
-    ingest::refresh_threads(&ctx.pool, &gone).await?;
-    synced_folders(ctx).await
-}
-
-async fn load_state(pool: &SqlitePool, account_id: &str) -> Result<Option<String>> {
-    Ok(
-        sqlx::query_scalar("SELECT state FROM jmap_state WHERE account_id = ? AND kind = 'Email'")
-            .bind(account_id)
-            .fetch_optional(pool)
-            .await?,
-    )
-}
-
-async fn save_state(pool: &SqlitePool, account_id: &str, state: &str) -> Result<()> {
-    sqlx::query(
-        "INSERT OR REPLACE INTO jmap_state (account_id, kind, state) VALUES (?, 'Email', ?)",
-    )
-    .bind(account_id)
-    .bind(state)
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
-/// Ce qu'une passe range : dossiers synchronisés par boîte, conversations touchées.
-struct Pass<'a> {
-    client: &'a Client,
-    ctx: &'a Store,
-    by_box: HashMap<&'a str, &'a FolderRec>,
-    touched: &'a mut HashSet<i64>,
-}
-
-/// Messages : premier passage, ou changements depuis l'état gardé. Rend le nombre de nouveaux messages.
-async fn sync_emails(
-    client: &Client,
-    ctx: &Store,
-    folders: &[FolderRec],
-    touched: &mut HashSet<i64>,
-    fresh: &mut Vec<FreshMail>,
-) -> Result<usize> {
-    let mut pass = Pass::new(client, ctx, folders, touched);
-    let Some(since) = load_state(&ctx.pool, &ctx.account_id).await? else {
-        return pass.initial(folders).await;
-    };
-    match pass.changes(since, fresh).await {
-        Err(crate::error::AppError::Invalid(m)) if m.code == CANNOT_CALCULATE_CHANGES => {
-            // État trop ancien pour le serveur : on repart de zéro (le brut déjà rangé n'est pas retéléchargé).
-            tracing::info!(account = %ctx.account_id, "JMAP state too old: full resync");
-            let threads: Vec<i64> = sqlx::query_scalar(
-                "SELECT DISTINCT thread_id FROM messages WHERE account_id = ? AND thread_id IS NOT NULL",
-            )
-            .bind(&ctx.account_id)
-            .fetch_all(&ctx.pool)
-            .await?;
-            pass.touched.extend(threads);
-            sqlx::query("DELETE FROM messages WHERE account_id = ?")
-                .bind(&ctx.account_id)
-                .execute(&ctx.pool)
-                .await?;
-            sqlx::query("UPDATE folders SET backfill_next = NULL WHERE account_id = ?")
-                .bind(&ctx.account_id)
-                .execute(&ctx.pool)
-                .await?;
-            pass.initial(folders).await
-        }
-        other => other,
-    }
-}
-
-/// Ligne d'un message JMAP en base.
-#[derive(sqlx::FromRow)]
-struct Row {
-    id: i64,
-    folder_id: i64,
-    is_read: bool,
-    is_starred: bool,
-    thread_id: Option<i64>,
-    raw_hash: Option<String>,
-}
-
-impl Pass<'_> {
-    /// Premier passage : l'état d'abord (ce qui change pendant la lecture reviendra par `Email/changes`), puis les
-    /// messages récents de chaque boîte. Rien n'est notifié : c'est l'historique.
-    async fn initial(&mut self, folders: &[FolderRec]) -> Result<usize> {
-        let state = self.client.email_state().await?;
-        let mut count = 0;
-        for f in folders {
-            let Some(mailbox) = f.remote_id.as_deref() else {
-                continue;
-            };
-            let page = self
-                .client
-                .query(mailbox, 0, INITIAL_WINDOW as usize)
-                .await?;
-            count += self.apply_ids(&page.ids, false, None).await?;
-            sqlx::query("UPDATE folders SET backfill_next = ? WHERE id = ?")
-                .bind(page.ids.len() as i64)
-                .bind(f.id)
-                .execute(&self.ctx.pool)
-                .await?;
-        }
-        save_state(&self.ctx.pool, &self.ctx.account_id, &state).await?;
-        Ok(count)
-    }
-
-    /// Changements depuis `since`, par lots, l'état enregistré après chacun.
-    async fn changes(&mut self, mut since: String, fresh: &mut Vec<FreshMail>) -> Result<usize> {
-        let mut count = 0;
-        loop {
-            let ch = self.client.changes(&since).await?;
-            for id in &ch.destroyed {
-                let threads: Vec<Option<i64>> = sqlx::query_scalar(
-                    "DELETE FROM messages WHERE account_id = ? AND remote_id = ? RETURNING thread_id",
-                )
-                .bind(&self.ctx.account_id)
-                .bind(id)
-                .fetch_all(&self.ctx.pool)
-                .await?;
-                self.touched.extend(threads.into_iter().flatten());
-            }
-            let created: HashSet<&str> = ch.created.iter().map(String::as_str).collect();
-            let ids: Vec<String> = ch.created.iter().chain(&ch.updated).cloned().collect();
-            count += self
-                .apply_ids(&ids, false, Some((&created, &mut *fresh)))
-                .await?;
-            save_state(&self.ctx.pool, &self.ctx.account_id, &ch.new_state).await?;
-            since = ch.new_state;
-            if !ch.has_more_changes {
-                return Ok(count);
-            }
-        }
-    }
-
-    /// Lit et range ces messages. `fresh` : les nouveaux (`created`) non lus de la boîte de réception y sont notés.
-    async fn apply_ids(
-        &mut self,
-        ids: &[String],
-        lazy: bool,
-        mut fresh: Option<(&HashSet<&str>, &mut Vec<FreshMail>)>,
-    ) -> Result<usize> {
-        if ids.is_empty() {
-            return Ok(0);
-        }
-        let mut count = 0;
-        for meta in self.client.get::<EmailMeta>(ids, META).await? {
-            let notify = fresh
-                .as_mut()
-                .filter(|(created, _)| created.contains(meta.id.as_str()))
-                .map(|(_, list)| &mut **list);
-            count += self.apply(&meta, lazy, notify).await?;
-        }
-        Ok(count)
-    }
-
-    /// Aligne les lignes d'un message sur ce que dit le serveur : une par boîte synchronisée où il se trouve, avec ses
-    /// mots-clés. Rend le nombre de lignes créées.
-    async fn apply(
-        &mut self,
-        meta: &EmailMeta,
-        lazy: bool,
-        fresh: Option<&mut Vec<FreshMail>>,
-    ) -> Result<usize> {
-        let pool = &self.ctx.pool;
-        let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id, folder_id, is_read, is_starred, thread_id, raw_hash FROM messages \
-             WHERE account_id = ? AND remote_id = ?",
-        )
-        .bind(&self.ctx.account_id)
-        .bind(&meta.id)
-        .fetch_all(pool)
-        .await?;
-        let wanted: Vec<&FolderRec> = meta
-            .mailboxes()
-            .filter_map(|b| self.by_box.get(b).copied())
-            .collect();
-        let (seen, flagged) = (meta.seen(), meta.flagged());
-        for r in &rows {
-            let keep = wanted.iter().any(|f| f.id == r.folder_id);
-            if !keep {
-                sqlx::query("DELETE FROM messages WHERE id = ?")
-                    .bind(r.id)
-                    .execute(pool)
-                    .await?;
-            } else if (r.is_read, r.is_starred) != (seen, flagged) {
-                sqlx::query("UPDATE messages SET is_read = ?, is_starred = ? WHERE id = ?")
-                    .bind(seen)
-                    .bind(flagged)
-                    .bind(r.id)
-                    .execute(pool)
-                    .await?;
-            } else {
-                continue;
-            }
-            self.touched.extend(r.thread_id);
-        }
-        let missing: Vec<&FolderRec> = wanted
+impl Source for Client {
+    async fn boxes(&self) -> Result<Vec<RemoteBox>> {
+        let boxes = self.mailboxes().await?;
+        let mut paths = jmap::paths(&boxes);
+        Ok(boxes
             .into_iter()
-            .filter(|f| !rows.iter().any(|r| r.folder_id == f.id))
-            .collect();
-        if missing.is_empty() {
-            return Ok(0);
-        }
-        // Brut déjà rangé pour une autre boîte : pas de second téléchargement.
-        let known = rows
-            .iter()
-            .find_map(|r| rawstore::usable(r.raw_hash.as_deref()).map(str::to_string));
-        let oversize = known.is_none() && meta.size > i64::from(OVERSIZE_BYTES);
-        let raw = match (&known, oversize) {
-            (Some(hash), _) => rawstore::get(&self.ctx.raw_dir, hash).await?,
-            (None, true) => self.header(&meta.id).await?,
-            (None, false) => self.client.download(&meta.blob_id).await?,
-        };
-        let received = meta
-            .received_at
-            .as_deref()
-            .and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok())
-            .map(|d| d.timestamp());
-        let mut created = 0;
-        let mut fresh = fresh;
-        for f in missing {
-            let uid = ingest::next_uid(pool, f.id).await?;
-            let stored = store_incoming(
-                self.ctx,
-                f,
-                Incoming {
-                    uid,
-                    remote_id: Some(&meta.id),
-                    raw: &raw,
-                    received,
-                    seen,
-                    flagged,
-                    size: Some(meta.size),
-                    lazy_attachments: lazy,
-                    oversize,
-                },
-            )
-            .await?;
-            let Some(stored) = stored else { continue };
-            if !stored.seen && f.role == Some(FolderRole::Inbox) {
-                if let Some(list) = fresh.as_deref_mut() {
-                    list.push(FreshMail {
-                        from: stored.from,
-                        subject: stored.subject,
-                        priority: stored.priority,
-                        thread_id: stored.thread_id,
-                    });
-                }
-            }
-            self.touched.insert(stored.thread_id);
-            created += 1;
-        }
-        Ok(created)
+            .map(|b| RemoteBox {
+                path: paths.remove(&b.id).unwrap_or_else(|| jmap::escape(&b.name)),
+                role: b.folder_role(),
+                total: b.total_emails,
+                id: b.id,
+                name: b.name,
+            })
+            .collect())
     }
 
-    /// En-tête seul d'un message volumineux, reconstitué des champs bruts que donne le serveur (RFC 8621 §4.1.3 : la
-    /// valeur brute suit les deux-points, sans la fin de ligne) ; le contenu vient à la demande (`download_message`).
+    async fn state(&self) -> Result<String> {
+        self.email_state().await
+    }
+
+    async fn page(
+        &self,
+        mailbox: &str,
+        position: i64,
+        _: Option<&str>,
+        limit: usize,
+    ) -> Result<Page> {
+        let page = self.query(mailbox, position, limit).await?;
+        let reached = position + page.ids.len() as i64;
+        Ok(Page {
+            done: page.ids.is_empty() || page.total.is_some_and(|t| reached >= t),
+            ids: page.ids,
+            token: None,
+        })
+    }
+
+    async fn changes(&self, since: &str) -> Result<Option<Changes>> {
+        let ch = match Client::changes(self, since).await {
+            Err(AppError::Invalid(m)) if m.code == CANNOT_CALCULATE_CHANGES => return Ok(None),
+            other => other?,
+        };
+        Ok(Some(Changes {
+            created: ch.created,
+            updated: ch.updated,
+            destroyed: ch.destroyed,
+            new_state: ch.new_state,
+            more: ch.has_more_changes,
+        }))
+    }
+
+    async fn metas(&self, ids: &[String]) -> Result<Vec<Meta>> {
+        Ok(self
+            .get::<EmailMeta>(ids, META)
+            .await?
+            .into_iter()
+            .map(|m| Meta {
+                mailboxes: m.mailboxes().map(str::to_string).collect(),
+                seen: m.seen(),
+                flagged: m.flagged(),
+                size: m.size,
+                received: m
+                    .received_at
+                    .as_deref()
+                    .and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok())
+                    .map(|d| d.timestamp()),
+                blob: Some(m.blob_id),
+                id: m.id,
+            })
+            .collect())
+    }
+}
+
+impl Fetch for Client {
+    async fn raw(&self, meta: &Meta) -> Result<Option<Vec<u8>>> {
+        self.download(meta.blob.as_deref().unwrap_or(&meta.id))
+            .await
+            .map(Some)
+    }
+
+    /// Champs bruts que donne le serveur (RFC 8621 §4.1.3 : la valeur brute suit les deux-points, sans la fin de ligne).
     async fn header(&self, id: &str) -> Result<Vec<u8>> {
         #[derive(Deserialize)]
-        struct Field {
-            name: String,
-            value: String,
-        }
-        #[derive(Deserialize)]
         struct Headers {
-            headers: Vec<Field>,
+            headers: Vec<state::HeaderField>,
         }
-        let mut out = Vec::new();
-        for h in self
-            .client
+        let fields: Vec<state::HeaderField> = self
             .get::<Headers>(&[id.to_string()], &["headers"])
             .await?
             .into_iter()
             .flat_map(|h| h.headers)
-        {
-            out.extend_from_slice(h.name.as_bytes());
-            out.push(b':');
-            out.extend_from_slice(h.value.as_bytes());
-            out.extend_from_slice(b"\r\n");
-        }
-        out.extend_from_slice(b"\r\n");
-        Ok(out)
-    }
-}
-
-/// Rapatrie l'historique, un lot de boîte à la fois, au plus `BACKFILL_BUDGET` ; `true` s'il en reste.
-async fn backfill(client: &Client, ctx: &Ctx, folders: &[FolderRec]) -> Result<bool> {
-    let started = Instant::now();
-    let mut touched = HashSet::new();
-    let mut ran = false;
-    let mut pass = Pass::new(client, &ctx.store, folders, &mut touched);
-    let more = loop {
-        let more = pass.backfill_batch(folders).await?;
-        ran |= more;
-        if !more || started.elapsed() >= BACKFILL_BUDGET || ctx.pending_request() {
-            break more;
-        }
-    };
-    drop(pass);
-    if !ran {
-        return Ok(false); // rien à rapatrier (cas courant) : ni requête ni événement
-    }
-    ingest::refresh_threads(&ctx.pool, &touched).await?;
-    for f in folders {
-        ingest::refresh_folder_unread(&ctx.pool, f.id).await?;
-    }
-    ctx.report_backfill(more).await?;
-    Ok(more)
-}
-
-impl<'a> Pass<'a> {
-    fn new(
-        client: &'a Client,
-        ctx: &'a Store,
-        folders: &'a [FolderRec],
-        touched: &'a mut HashSet<i64>,
-    ) -> Self {
-        let by_box = folders
-            .iter()
-            .filter_map(|f| f.remote_id.as_deref().map(|id| (id, f)))
             .collect();
-        Pass {
-            client,
-            ctx,
-            by_box,
-            touched,
-        }
-    }
-
-    /// Un lot de la première boîte incomplète (position dans la liste du plus récent au plus ancien). Des messages
-    /// arrivés entre-temps décalent la liste vers le bas : au pire un message déjà là est relu, jamais sauté.
-    async fn backfill_batch(&mut self, folders: &[FolderRec]) -> Result<bool> {
-        for f in folders {
-            let Some(mailbox) = f.remote_id.as_deref() else {
-                continue;
-            };
-            let (next, total): (Option<i64>, i64) =
-                sqlx::query_as("SELECT backfill_next, total_count FROM folders WHERE id = ?")
-                    .bind(f.id)
-                    .fetch_one(&self.ctx.pool)
-                    .await?;
-            let position = next.unwrap_or(0);
-            if position >= total {
-                continue;
-            }
-            let page = self
-                .client
-                .query(mailbox, position, BACKFILL_BATCH as usize)
-                .await?;
-            let reached = if page.ids.is_empty() {
-                total // plus rien à cette position : l'historique est complet
-            } else {
-                position + page.ids.len() as i64
-            };
-            self.apply_ids(&page.ids, true, None).await?;
-            sqlx::query("UPDATE folders SET backfill_next = ? WHERE id = ?")
-                .bind(reached)
-                .bind(f.id)
-                .execute(&self.ctx.pool)
-                .await?;
-            return Ok(true);
-        }
-        Ok(false)
+        Ok(state::header_block(&fields, ""))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+    use std::time::Duration;
+
+    use envelope_core::role::FolderRole;
+
+    use super::super::Store;
+    use super::state::{load_state, sync_emails, sync_mailboxes};
     use super::*;
     use crate::error::AppError;
     use crate::mail::account::{Account, Credential};
     use crate::mail::actions::ServerDestination;
+    use crate::mail::ingest;
     use crate::mail::pending::{Dest, Op, Step};
     use crate::mail::remote::{self, Flag, Msg, Outgoing, Place, Remote};
     use crate::mail::smtp::{OutgoingMessage, SealTech};
@@ -526,7 +171,9 @@ mod tests {
     }
 
     async fn resync(client: &Client, store: &Store) -> HashSet<i64> {
-        let folders = sync_mailboxes(client, store).await.unwrap();
+        let folders = sync_mailboxes(store, client.boxes().await.unwrap())
+            .await
+            .unwrap();
         let mut touched = HashSet::new();
         sync_emails(client, store, &folders, &mut touched, &mut Vec::new())
             .await
@@ -734,14 +381,7 @@ mod tests {
         assert!(left.is_empty(), "brouillon retiré : {left:?}");
 
         // 7. En-tête seul (message volumineux) : reconstitué des champs bruts, lisible par l'analyseur.
-        let pass = Pass {
-            client: &client,
-            ctx: &store,
-            by_box: HashMap::new(),
-            touched: &mut HashSet::new(),
-        };
-        let header = pass
-            .header(sent.remote_id.as_deref().unwrap())
+        let header = Fetch::header(&client, sent.remote_id.as_deref().unwrap())
             .await
             .unwrap();
         let parsed = ingest::parse_with(&header, None, false).unwrap();

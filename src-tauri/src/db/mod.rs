@@ -204,6 +204,78 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// 0051 reconstruit `accounts` (contrainte élargie à `gmail` et `graph`) : ce qui dépend d'un compte reste, les
+    /// clés étrangères et les déclencheurs aussi.
+    #[tokio::test]
+    async fn comptes_reconstruits_sans_rien_perdre() {
+        use super::*;
+        let opts = SqliteConnectOptions::from_str("sqlite::memory:")
+            .unwrap()
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(opts)
+            .await
+            .unwrap();
+        let mut before = sqlx::migrate!("./migrations");
+        before.migrations = before
+            .migrations
+            .iter()
+            .filter(|m| m.version < 51)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into();
+        before.run(&pool).await.unwrap();
+        for q in [
+            "INSERT INTO accounts (id,email,username,imap_host,smtp_host,provider,signature) VALUES ('a','a@x.fr','a','i','s','gmail','-- A')",
+            "INSERT INTO folders (account_id,path,name) VALUES ('a','INBOX','INBOX')",
+            "INSERT INTO identities (account_id,email) VALUES ('a','alias@x.fr')",
+        ] {
+            sqlx::query(q).execute(&pool).await.unwrap();
+        }
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+        let (signature, folders, identities): (String, i64, i64) = sqlx::query_as(
+            "SELECT signature, (SELECT COUNT(*) FROM folders WHERE account_id = 'a'), \
+             (SELECT COUNT(*) FROM identities WHERE account_id = 'a') FROM accounts WHERE id = 'a'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!((signature.as_str(), folders, identities), ("-- A", 1, 1));
+        sqlx::query("UPDATE accounts SET protocol = 'graph' WHERE id = 'a'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(
+            sqlx::query("UPDATE accounts SET protocol = 'pop' WHERE id = 'a'")
+                .execute(&pool)
+                .await
+                .is_err()
+        );
+        assert!(
+            sqlx::query("UPDATE accounts SET provider = 'inconnu' WHERE id = 'a'")
+                .execute(&pool)
+                .await
+                .is_err(),
+            "déclencheurs recréés"
+        );
+        let fk: bool = sqlx::query_scalar("PRAGMA foreign_keys")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(fk, "clés étrangères remises");
+        sqlx::query("DELETE FROM accounts WHERE id = 'a'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM folders WHERE account_id = 'a'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "suppression en cascade toujours là");
+    }
+
     /// Le serveur MCP retrouve la base grâce à cet identifiant : il doit suivre `tauri.conf.json`.
     #[test]
     fn app_id_matches_tauri_conf() {

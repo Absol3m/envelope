@@ -545,6 +545,39 @@ impl Sealed {
         }
     }
 
+    /// MIME à remettre à un service qui lit les destinataires dans les en-têtes (API Gmail, Microsoft Graph) : les
+    /// destinataires de l'enveloppe absents de `To` et `Cc` (copie cachée) y sont ajoutés en `Bcc`, que le service
+    /// retire avant la remise. Hors de la partie signée : la signature reste valable. Ajouté ici, à l'envoi, plutôt qu'à
+    /// la construction : un message signé ou chiffré (S/MIME, OpenPGP) ou programmé est construit une fois, quel que soit
+    /// le protocole qui l'enverra.
+    pub fn with_bcc_header(&self) -> std::borrow::Cow<'_, [u8]> {
+        let shown: std::collections::HashSet<String> = mail_parser::MessageParser::default()
+            .parse_headers(&self.raw)
+            .map(|m| {
+                [m.to(), m.cc()]
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|list| list.mailboxes())
+                    .filter_map(|a| a.address())
+                    .map(str::to_ascii_lowercase)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let hidden: Vec<&str> = self
+            .to
+            .iter()
+            .filter(|a| !shown.contains(&a.to_ascii_lowercase()))
+            .map(String::as_str)
+            .collect();
+        if hidden.is_empty() {
+            return std::borrow::Cow::Borrowed(&self.raw);
+        }
+        // Adresses venues de l'enveloppe, déjà validées par lettre (ni espace ni fin de ligne).
+        let mut out = format!("Bcc: {}\r\n", hidden.join(", ")).into_bytes();
+        out.extend_from_slice(&self.raw);
+        std::borrow::Cow::Owned(out)
+    }
+
     fn envelope(&self) -> Result<lettre::address::Envelope> {
         let from = self
             .from
@@ -932,5 +965,25 @@ mod tests {
             };
             assert!(build_sealed(&account(), &outgoing(vec![], None), &seal).is_ok());
         }
+    }
+
+    /// Services qui lisent les destinataires dans les en-têtes : seule la copie cachée s'ajoute, en `Bcc`.
+    #[test]
+    fn copie_cachee_en_en_tete_pour_les_api() {
+        let sealed = Sealed {
+            raw: b"From: me@x.fr\r\nTo: Alice <Alice@Example.org>\r\nCc: bob@example.org\r\nSubject: s\r\n\r\ncorps".to_vec(),
+            from: Some("me@x.fr".into()),
+            to: vec!["alice@example.org".into(), "bob@example.org".into(), "carol@example.org".into()],
+        };
+        let out = String::from_utf8(sealed.with_bcc_header().into_owned()).unwrap();
+        assert!(
+            out.starts_with("Bcc: carol@example.org\r\nFrom: me@x.fr\r\n"),
+            "{out}"
+        );
+        let visible = Sealed {
+            to: vec!["alice@example.org".into()],
+            ..sealed
+        };
+        assert_eq!(*visible.with_bcc_header(), *visible.raw);
     }
 }

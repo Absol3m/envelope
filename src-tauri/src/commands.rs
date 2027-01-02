@@ -202,6 +202,7 @@ pub async fn add_account(state: State<'_, AppState>, input: NewAccount) -> Resul
             username: &username,
             imap: &imap,
             smtp: &smtp,
+            protocol: Protocol::Imap,
             jmap: None,
             secret: Secret::Password(input.password),
         },
@@ -211,13 +212,16 @@ pub async fn add_account(state: State<'_, AppState>, input: NewAccount) -> Resul
     Ok(created)
 }
 
-/// Autorise dans le navigateur système et vérifie que le compte choisi est bien `email`.
+/// Autorise dans le navigateur système le courrier d'un compte de ce protocole, et vérifie que le compte choisi est bien
+/// `email`.
 async fn authorize_in_browser(
     app: &AppHandle,
     provider: OAuthProvider,
+    protocol: Protocol,
     email: &str,
 ) -> Result<oauth::OAuthTokens> {
-    let auth = oauth::authorize(provider, browser(app)).await?;
+    let auth =
+        oauth::authorize_scoped(provider, provider.mail_scope(protocol), browser(app)).await?;
     oauth::check_authorized_email(auth.email.as_deref(), email)?;
     Ok(auth.tokens)
 }
@@ -230,17 +234,24 @@ pub async fn reconnect_oauth_account(
     id: String,
 ) -> Result<()> {
     let acc = account::get(&state.db, &id).await?;
-    let provider = OAuthProvider::of(acc.provider).ok_or_else(|| {
-        AppError::Invalid(msg!("account.not_oauth", "this account doesn't use OAuth2"))
-    })?;
-    let tokens = authorize_in_browser(&app, provider, &acc.email).await?;
+    let provider = oauth_provider(&acc)?;
+    let tokens = authorize_in_browser(&app, provider, acc.protocol, &acc.email).await?;
     secrets::store(&id, Secret::OAuth(tokens)).await?;
     sessions::forget(&id); // la session gardée date de l'ancienne autorisation
     state.sync.trigger(&id);
     Ok(())
 }
 
-/// Ajoute un compte Gmail / Outlook via OAuth2 (ouvre le navigateur système).
+fn oauth_provider(acc: &Account) -> Result<OAuthProvider> {
+    OAuthProvider::of(acc.provider)
+        .filter(|_| acc.auth_kind == envelope_core::kinds::AuthKind::OAuth2)
+        .ok_or_else(|| {
+            AppError::Invalid(msg!("account.not_oauth", "this account doesn't use OAuth2"))
+        })
+}
+
+/// Ajoute un compte Gmail / Outlook via OAuth2 (ouvre le navigateur système) ; le courrier passe par l'API du
+/// fournisseur (API Gmail, Microsoft Graph).
 #[tauri::command]
 pub async fn add_oauth_account(
     app: AppHandle,
@@ -250,8 +261,9 @@ pub async fn add_oauth_account(
     display_name: Option<String>,
 ) -> Result<Account> {
     let email = email.trim().to_string();
-    let tokens = authorize_in_browser(&app, provider, &email).await?;
-    // Serveurs fixes du fournisseur choisi (le domaine de l'e-mail peut être personnalisé).
+    let protocol = provider.api();
+    let tokens = authorize_in_browser(&app, provider, protocol, &email).await?;
+    // Serveurs IMAP/SMTP du fournisseur gardés pour l'affichage (le domaine de l'e-mail peut être personnalisé).
     let (imap, smtp) = account::oauth_servers(provider)?;
     let created = account::create(
         &state.db,
@@ -262,6 +274,7 @@ pub async fn add_oauth_account(
             username: &email,
             imap: &imap,
             smtp: &smtp,
+            protocol,
             jmap: None,
             secret: Secret::OAuth(tokens),
         },
@@ -269,6 +282,52 @@ pub async fn add_oauth_account(
     .await?;
     state.sync.start(created.id.clone());
     Ok(created)
+}
+
+/// Fait passer un compte Google ou Microsoft connecté en IMAP à l'API de son fournisseur. Les réglages du compte
+/// (signature, alias, règles) restent ; le courrier est relu par l'API. Microsoft demande une nouvelle autorisation (les
+/// jetons IMAP ne valent pas pour Graph). Rien ne change si l'API refuse l'accès.
+#[tauri::command]
+pub async fn convert_account_to_api(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Account> {
+    let acc = account::get(&state.db, &id).await?;
+    let provider = oauth_provider(&acc)?;
+    if acc.protocol != Protocol::Imap {
+        return Ok(acc);
+    }
+    if crate::mail::pending::waiting(&state.db, &id).await? {
+        return Err(account::switch_waiting()); // dit avant de passer par le navigateur
+    }
+    let protocol = provider.api();
+    let target = Account {
+        protocol,
+        ..acc.clone()
+    };
+    let (cred, tokens) = match provider {
+        OAuthProvider::Microsoft => {
+            let tokens = authorize_in_browser(&app, provider, protocol, &acc.email).await?;
+            let cred = account::Credential::OAuth {
+                user: acc.username.clone(),
+                access_token: tokens.access_token.clone(),
+            };
+            (cred, Some(tokens))
+        }
+        OAuthProvider::Google => (account::resolve_credential(&acc).await?, None),
+    };
+    remote::test(&target, &cred).await?; // avant de toucher à quoi que ce soit
+    let _guard = state.actions.lock().await;
+    state.sync.stop(&id);
+    if let Some(tokens) = tokens {
+        secrets::store(&id, Secret::OAuth(tokens)).await?;
+    }
+    let switched = account::switch_protocol(&state.db, &id, protocol).await;
+    sessions::forget(&id);
+    state.sync.start(id.clone());
+    switched?;
+    account::get(&state.db, &id).await
 }
 
 /// Ouvre une adresse dans le navigateur ou le client mail du système (jamais dans l'application). C'est la seule voie :

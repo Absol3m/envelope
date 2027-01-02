@@ -11,7 +11,7 @@
     "steps": {
       "1": "Sur portal.azure.com › Microsoft Entra ID › Inscriptions d'applications, créez une application (comptes personnels inclus).",
       "2": "Authentification › Ajouter une plateforme › « Applications mobiles et de bureau », URI de redirection http://127.0.0.1 ; activez « Autoriser les flux clients publics ».",
-      "3": "Autorisations d'API : ajoutez IMAP.AccessAsUser.All, SMTP.Send et offline_access (Office 365 Exchange Online).",
+      "3": "Autorisations d'API › Microsoft Graph (déléguées) : ajoutez Mail.ReadWrite, Mail.Send et offline_access. Les comptes encore connectés en IMAP demandent aussi IMAP.AccessAsUser.All et SMTP.Send (Office 365 Exchange Online).",
       "4": "Copiez l'« ID d'application (client) » ci-dessous."
     }
   }

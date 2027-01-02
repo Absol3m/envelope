@@ -21,7 +21,7 @@ use sqlx::SqlitePool;
 use crate::error::{AppError, Result};
 use crate::mail::account::{self, Account, Credential};
 use crate::mail::smtp::{self, OutgoingMessage, Sealed};
-use crate::mail::{imap, jmap, sessions};
+use crate::mail::{gmail, graph, imap, jmap, sessions};
 
 /// Dossier tel que le serveur le désigne : chemin IMAP, ou boîte JMAP (`remote_id`).
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow, Serialize, Deserialize)]
@@ -37,6 +37,16 @@ pub struct Place {
 pub struct Msg {
     pub uid: i64,
     pub remote_id: Option<String>,
+}
+
+/// Identifiants distants des messages, sans doublon (JMAP, API Gmail, Graph).
+pub fn remote_ids(msgs: &[Msg]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    msgs.iter()
+        .filter_map(|m| m.remote_id.as_deref())
+        .filter(|id| seen.insert(*id))
+        .map(str::to_string)
+        .collect()
 }
 
 /// Drapeau d'un message que l'utilisateur change.
@@ -61,6 +71,8 @@ impl Flag {
 pub enum Remote {
     Imap(sessions::Lease),
     Jmap(jmap::Client),
+    Gmail(gmail::Client),
+    Graph(graph::Client),
 }
 
 impl Remote {
@@ -69,9 +81,9 @@ impl Remote {
         let acct = account::get(pool, account_id).await?;
         match acct.protocol {
             Protocol::Imap => Ok(Self::Imap(sessions::acquire(pool, account_id).await?)),
-            Protocol::Jmap => {
+            Protocol::Jmap | Protocol::Gmail | Protocol::Graph => {
                 let cred = account::resolve_credential(&acct).await?;
-                Ok(Self::Jmap(jmap::Client::open(&acct, &cred).await?))
+                Self::open_with(&acct, &cred).await
             }
         }
     }
@@ -81,6 +93,8 @@ impl Remote {
         match account.protocol {
             Protocol::Imap => Ok(Self::Imap(sessions::acquire_with(account, cred).await?)),
             Protocol::Jmap => Ok(Self::Jmap(jmap::Client::open(account, cred).await?)),
+            Protocol::Gmail => Ok(Self::Gmail(gmail::Client::new(account, cred)?)),
+            Protocol::Graph => Ok(Self::Graph(graph::Client::new(account, cred)?)),
         }
     }
 
@@ -88,15 +102,16 @@ impl Remote {
     pub fn release(self) {
         match self {
             Self::Imap(lease) => lease.release(),
-            Self::Jmap(_) => {} // HTTP : rien à garder ouvert (le client garde sa session en cache)
+            // HTTP : rien à garder ouvert (le client JMAP garde sa session en cache)
+            Self::Jmap(_) | Self::Gmail(_) | Self::Graph(_) => {}
         }
     }
 
-    /// UIDVALIDITY actuelle du dossier (IMAP) ; `None` en JMAP, dont les identifiants ne changent pas.
+    /// UIDVALIDITY actuelle du dossier (IMAP) ; `None` pour les autres, dont les identifiants ne changent pas.
     pub async fn validity(&mut self, at: &Place) -> Result<Option<i64>> {
         match self {
             Self::Imap(s) => Ok(s.select(&at.path).await?.uid_validity.map(i64::from)),
-            Self::Jmap(_) => Ok(None),
+            Self::Jmap(_) | Self::Gmail(_) | Self::Graph(_) => Ok(None),
         }
     }
 
@@ -108,6 +123,8 @@ impl Remote {
                 store_flag(s, &uid_set(msgs), flag.imap(), on).await
             }
             Self::Jmap(c) => c.set_keyword(msgs, flag, on).await,
+            Self::Gmail(c) => c.set_flag(msgs, flag, on).await,
+            Self::Graph(c) => c.set_flag(msgs, flag, on).await,
         }
     }
 
@@ -128,6 +145,8 @@ impl Remote {
                 Ok(())
             }
             Self::Jmap(c) => c.move_to(msgs, at, Some(to)).await,
+            Self::Gmail(c) => c.move_to(msgs, at, Some(to)).await,
+            Self::Graph(c) => c.move_to(msgs, to).await,
         }
     }
 
@@ -140,6 +159,8 @@ impl Remote {
                 Ok(())
             }
             Self::Jmap(c) => c.add_to(msgs, to).await,
+            Self::Gmail(c) => c.add_to(msgs, to).await,
+            Self::Graph(c) => c.copy_to(msgs, to).await,
         }
     }
 
@@ -153,6 +174,8 @@ impl Remote {
                 expunge(s, &uids).await
             }
             Self::Jmap(c) => c.move_to(msgs, at, None).await,
+            Self::Gmail(c) => c.move_to(msgs, at, None).await,
+            Self::Graph(c) => c.destroy(&remote_ids(msgs)).await,
         }
     }
 
@@ -167,6 +190,8 @@ impl Remote {
                 Ok(())
             }
             Self::Jmap(c) => c.empty(at).await,
+            Self::Gmail(c) => c.empty(at).await,
+            Self::Graph(c) => c.empty(at).await,
         }
     }
 
@@ -178,6 +203,8 @@ impl Remote {
                 remote_id: None,
             }),
             Self::Jmap(c) => c.role_mailbox(role, default_name).await,
+            Self::Gmail(c) => c.role_label(role, default_name).await,
+            Self::Graph(c) => c.role_folder(role, default_name).await,
         }
     }
 
@@ -210,23 +237,19 @@ impl Remote {
                     validity,
                 ))
             }
-            Self::Jmap(c) => {
-                let id = c
-                    .import(raw, jmap::mailbox_id(at)?, &["$draft", "$seen"])
-                    .await?;
-                Ok((
-                    Msg {
-                        uid: 0,
-                        remote_id: Some(id),
-                    },
-                    None,
-                ))
-            }
+            Self::Jmap(c) => Ok(drafted(
+                c.import(raw, jmap::mailbox_id(at)?, &["$draft", "$seen"])
+                    .await?,
+            )),
+            Self::Gmail(c) => Ok(drafted(c.create_draft(raw).await?)),
+            Self::Graph(c) => Ok(drafted(c.create_draft(raw).await?)),
         }
     }
 
     /// Supprime des versions remplacées d'un brouillon, rangées par chemin de dossier.
     pub async fn destroy_drafts(&mut self, by_path: &BTreeMap<String, Vec<Msg>>) -> Result<()> {
+        // Hors IMAP, un brouillon n'est que dans « Brouillons » : détruit en entier.
+        let ids = || remote_ids(&by_path.values().flatten().cloned().collect::<Vec<_>>());
         match self {
             Self::Imap(_) => {
                 for (path, msgs) in by_path.iter().filter(|(_, m)| !m.is_empty()) {
@@ -238,18 +261,9 @@ impl Remote {
                 }
                 Ok(())
             }
-            // Un brouillon n'est que dans « Brouillons » : détruit en entier.
-            Self::Jmap(c) => {
-                let ids = by_path
-                    .values()
-                    .flatten()
-                    .filter_map(|m| m.remote_id.clone())
-                    .collect::<Vec<_>>();
-                if ids.is_empty() {
-                    return Ok(());
-                }
-                c.destroy(ids).await
-            }
+            Self::Jmap(c) => c.destroy(ids()).await,
+            Self::Gmail(c) => c.destroy(&ids()).await,
+            Self::Graph(c) => c.destroy(&ids()).await,
         }
     }
 
@@ -268,6 +282,8 @@ impl Remote {
                 Ok(out)
             }
             Self::Jmap(c) => c.fetch_raw(msgs).await,
+            Self::Gmail(c) => c.fetch_raw(msgs).await,
+            Self::Graph(c) => c.fetch_raw(msgs).await,
         }
     }
 }
@@ -278,9 +294,20 @@ impl Remote {
     pub fn imap(&mut self) -> &mut imap::ImapSession {
         match self {
             Self::Imap(s) => s,
-            Self::Jmap(_) => panic!("compte IMAP attendu"),
+            _ => panic!("compte IMAP attendu"),
         }
     }
+}
+
+/// Brouillon déposé hors IMAP : désigné par l'identifiant du serveur, sans validité de dossier.
+fn drafted(id: String) -> (Msg, Option<i64>) {
+    (
+        Msg {
+            uid: 0,
+            remote_id: Some(id),
+        },
+        None,
+    )
 }
 
 /// Liste d'UID au format IMAP (`3,7,12`).
@@ -329,17 +356,36 @@ pub async fn send(account: &Account, cred: &Credential, out: Outgoing<'_>) -> Re
             Outgoing::Sealed(s) => smtp::send_sealed(account, cred, s).await,
         },
         Protocol::Jmap => {
-            let sealed = match out {
-                Outgoing::Plain(m) => Sealed::of(&smtp::build_message(account, m)?),
-                Outgoing::Sealed(s) => s.clone(),
-            };
+            let sealed = sealed(account, out)?;
             jmap::Client::open(account, cred)
                 .await?
                 .submit(account, &sealed)
                 .await?;
             Ok(sealed.raw)
         }
+        Protocol::Gmail => {
+            let sealed = sealed(account, out)?;
+            gmail::Client::new(account, cred)?
+                .send(&sealed.with_bcc_header())
+                .await?;
+            Ok(sealed.raw)
+        }
+        Protocol::Graph => {
+            let sealed = sealed(account, out)?;
+            graph::Client::new(account, cred)?
+                .send(&sealed.with_bcc_header())
+                .await?;
+            Ok(sealed.raw)
+        }
     }
+}
+
+/// Message prêt à partir, MIME et enveloppe (hors SMTP).
+fn sealed(account: &Account, out: Outgoing<'_>) -> Result<Sealed> {
+    Ok(match out {
+        Outgoing::Plain(m) => Sealed::of(&smtp::build_message(account, m)?),
+        Outgoing::Sealed(s) => s.clone(),
+    })
 }
 
 /// Essai des identifiants et des serveurs, sans rien changer (création d'un compte).
@@ -355,5 +401,7 @@ pub async fn test(account: &Account, cred: &Credential) -> Result<()> {
             tokio::try_join!(imap_check, smtp::test(account, cred)).map(drop)
         }
         Protocol::Jmap => jmap::Client::open_fresh(account, cred).await.map(drop), // vérifie vraiment les identifiants
+        Protocol::Gmail => gmail::Client::new(account, cred)?.check().await,
+        Protocol::Graph => graph::Client::new(account, cred)?.check().await,
     }
 }

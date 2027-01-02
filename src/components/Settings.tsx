@@ -7,7 +7,7 @@ import { pref } from "@/lib/pref";
 import { isTauri, type Account, type LockMethod, type McpInfo, type PgpAcceptance, type PgpAcceptanceInfo, type PgpKeyInfo, type PgpSigningInfo } from "@/lib/api";
 import { senderLabel, senderOptions } from "@/lib/compose";
 import { relativeTime } from "@/lib/format";
-import { serverFilesSent } from "@/lib/views";
+import { apiTarget, serverFilesSent } from "@/lib/views";
 import { composeFrom, serverDraftsEnabled, setComposeFrom, setServerDrafts } from "@/lib/composer";
 import { accountColor, useAccountColors } from "@/lib/accountColor";
 import { SWATCHES } from "@/lib/colors";
@@ -179,9 +179,43 @@ function IdentitiesField({ account }: { account: Account }) {
   );
 }
 
+/** Comment le compte parle à son serveur, pour la ligne du compte. */
+function connectionLabel(a: Account): string {
+  switch (a.protocol) {
+    case "jmap": return tr("settings:protocol.jmap");
+    case "gmail": return tr("settings:protocol.gmail");
+    case "graph": return tr("settings:protocol.graph");
+    case "imap": return a.authKind === "oauth2" ? tr("settings:protocol.oauth2") : tr("settings:password");
+  }
+}
+
+/** Nom de l'API d'un fournisseur et libellé du passage à cette API. */
+function apiTexts(target: "gmail" | "graph") {
+  return target === "gmail"
+    ? { api: tr("settings:protocol.gmail"), action: tr("settings:toApi.gmail") }
+    : { api: tr("settings:protocol.graph"), action: tr("settings:toApi.graph") };
+}
+
 function AccountsPanel() {
   const { accounts, backend, reload, toast, init } = useMail(useShallow((s) => ({ accounts: s.accounts, backend: s.backend, reload: s.reload, toast: s.toast, init: s.init })));
   const [removing, setRemoving] = useState<string | null>(null);
+
+  const [converting, setConverting] = useState<string | null>(null);
+
+  const convert = async (a: Account, target: "gmail" | "graph") => {
+    const { api, action } = apiTexts(target);
+    if (!(await backend.confirm(tr("settings:toApi.confirm", { email: a.email, api }), action))) return;
+    setConverting(a.id);
+    try {
+      await backend.convertAccountToApi(a.id);
+      await reload();
+      toast({ message: tr("settings:toApi.done", { email: a.email, api }) });
+    } catch (e) {
+      toast({ message: String(e), tone: "error" });
+    } finally {
+      setConverting(null);
+    }
+  };
 
   const remove = async (id: string, email: string) => {
     if (!confirm(tr("settings:removeConfirm", { email }))) return;
@@ -206,12 +240,14 @@ function AccountsPanel() {
       )}
       <Section title={tr("settings:connectedAccounts")}>
         <ul className="divide-y divide-border rounded-xl border border-border">
-          {accounts.map((a) => (
+          {accounts.map((a) => {
+            const target = apiTarget(a);
+            return (
             <li key={a.id} className="flex items-center gap-3 px-3.5 py-3">
               <Avatar name={a.displayName} address={a.email} size={34} />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[13px] font-medium">{a.displayName ?? a.email}</p>
-                <p className="truncate text-[12px] text-muted">{a.email} · {a.protocol === "jmap" ? "JMAP" : a.authKind === "oauth2" ? "OAuth2" : tr("settings:password")}</p>
+                <p className="truncate text-[12px] text-muted">{a.email} · {connectionLabel(a)}</p>
                 <p className={cn("text-[11.5px]", a.syncStatus === "error" ? "text-danger" : "text-faint")}>
                   {a.syncStatus === "error" ? describeStored(a.syncError) ?? tr("settings:syncError") : a.syncStatus === "syncing" ? tr("sidebar:syncing") : tr("sidebar:synced", { when: relativeTime(a.lastSyncAt) })}
                 </p>
@@ -221,10 +257,16 @@ function AccountsPanel() {
               {a.authKind === "oauth2" && a.syncStatus === "error" && (
                 <button className={btnGhost} disabled={!backend.can.manageAccounts} onClick={() => void backend.reconnectOAuthAccount(a.id).then(() => toast({ message: tr("settings:reconnected") })).catch((e) => toast({ message: String(e) }))}>{tr("settings:reconnect")}</button>
               )}
+              {target && (
+                <button className={btnGhost} title={tr("settings:toApi.hint")} disabled={!backend.can.manageAccounts || converting !== null} onClick={() => void convert(a, target)}>
+                  {apiTexts(target).action}
+                </button>
+              )}
               <IconButton label={tr("settings:sync")} onClick={() => void backend.syncNow(a.id).then(() => toast({ message: tr("settings:syncStarted") }))}><RefreshCw size={15} /></IconButton>
               <IconButton label={tr("settings:removeAccount")} disabled={!backend.can.manageAccounts || removing !== null} onClick={() => void remove(a.id, a.email)}><Trash2 size={15} /></IconButton>
             </li>
-          ))}
+            );
+          })}
           {accounts.length === 0 && <li className="px-3.5 py-6 text-center text-[13px] text-muted">{tr("settings:noAccounts")}</li>}
         </ul>
       </Section>
