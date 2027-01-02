@@ -10,7 +10,9 @@
 use std::time::Duration;
 
 use crate::error::{AppError, Result};
-use crate::mail::account::{self, Discovered, DiscoverySource, Security, ServerConfig};
+use crate::mail::account::{
+    self, Discovered, DiscoverySource, PasswordPolicy, Security, ServerConfig,
+};
 use crate::mail::oauth::OAuthProvider;
 use envelope_core::kinds::Provider;
 use hickory_resolver::proto::rr::{RData, RecordType};
@@ -99,14 +101,22 @@ fn with_source(mut d: Discovered, source: DiscoverySource) -> Discovered {
 
 fn builtin(domain: &str, email: &str, source: DiscoverySource) -> Option<Discovered> {
     let (provider, imap, smtp) = account::known_provider(domain)?;
+    let oauth = OAuthProvider::of(provider);
     Some(Discovered {
         provider,
         imap,
         smtp,
         username: email.into(),
-        oauth: OAuthProvider::of(provider),
+        oauth,
         source,
+        password: PasswordPolicy::of(provider, oauth),
     })
+}
+
+/// Fournisseur connu de la table intégrée qui héberge `host` (« imap.mail.me.com » → iCloud), sinon générique :
+/// un serveur trouvé par autoconfig, ISPDB ou SRV hérite ainsi de ses règles (copie dans « Envoyés », mot de passe).
+fn provider_of_host(host: &str) -> Provider {
+    account::known_provider(&registrable_domain(host)).map_or(Provider::Generic, |(p, _, _)| p)
 }
 
 async fn fetch_config(
@@ -195,14 +205,16 @@ pub fn parse_config(xml: &str, domain: &str, email: &str) -> Option<Discovered> 
     let oauth = imap_oauth
         .then(|| oauth_provider_for_host(&imap.host))
         .flatten();
+    // Un domaine perso hébergé chez Google ou Microsoft est un compte Gmail / Outlook (copie dans « Envoyés »…).
+    let provider = oauth.map_or_else(|| provider_of_host(&imap.host), OAuthProvider::provider);
     Some(Discovered {
-        // Un domaine perso hébergé chez Google ou Microsoft est un compte Gmail / Outlook (copie dans « Envoyés »…).
-        provider: oauth.map_or(Provider::Generic, OAuthProvider::provider),
+        provider,
         imap,
         smtp,
         username,
         oauth,
         source: DiscoverySource::Autoconfig,
+        password: PasswordPolicy::of(provider, oauth),
     })
 }
 
@@ -304,8 +316,8 @@ async fn srv_discover(
     };
     let imap = server(imaps, imap)?;
     let smtp = server(submissions, submission)?;
-    let (provider, oauth) = builtin(&registrable_domain(&imap.host), email, DiscoverySource::Srv)
-        .map_or((Provider::Generic, None), |k| (k.provider, k.oauth));
+    let provider = provider_of_host(&imap.host);
+    let oauth = OAuthProvider::of(provider);
     Some(Discovered {
         provider,
         oauth,
@@ -313,6 +325,7 @@ async fn srv_discover(
         smtp,
         username: email.into(),
         source: DiscoverySource::Srv,
+        password: PasswordPolicy::of(provider, oauth),
     })
 }
 
@@ -423,6 +436,36 @@ mod tests {
             .replace("IMAP.example.org", "imap.gmail.com");
         let d = parse_config(&xml, "example.org", "a@example.org").expect("config");
         assert_eq!(d.oauth, Some(OAuthProvider::Google));
+    }
+
+    #[test]
+    fn provider_and_password_policy_follow_the_server_found() {
+        // ISPDB d'un domaine hébergé par iCloud : fournisseur reconnu par l'hôte, mot de passe d'application.
+        let xml = XML
+            .replace("imap.example.org", "imap.mail.me.com")
+            .replace("IMAP.example.org", "imap.mail.me.com");
+        let d = parse_config(&xml, "example.org", "a@example.org").expect("config");
+        assert_eq!(d.provider, Provider::Icloud);
+        assert_eq!(d.password, PasswordPolicy::App);
+        let generic = parse_config(XML, "example.org", "a@example.org").expect("config");
+        assert_eq!(generic.password, PasswordPolicy::Account);
+        // Microsoft : plus aucun mot de passe, même sur un domaine perso (OAuth2 annoncé).
+        let ms = XML
+            .replace("password-cleartext", "OAuth2")
+            .replace("imap.example.org", "outlook.office365.com")
+            .replace("IMAP.example.org", "outlook.office365.com");
+        let d = parse_config(&ms, "example.org", "a@example.org").expect("config");
+        assert_eq!(d.password, PasswordPolicy::Refused);
+        for (domain, policy) in [
+            ("icloud.com", PasswordPolicy::App),
+            ("yahoo.fr", PasswordPolicy::App),
+            ("gmail.com", PasswordPolicy::App),
+            ("hotmail.fr", PasswordPolicy::Refused),
+            ("orange.fr", PasswordPolicy::Account),
+        ] {
+            let d = builtin(domain, "a@x.fr", DiscoverySource::Builtin).expect(domain);
+            assert_eq!(d.password, policy, "{domain}");
+        }
     }
 
     #[test]

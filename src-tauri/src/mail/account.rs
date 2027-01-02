@@ -219,6 +219,32 @@ pub enum DiscoverySource {
     Guess,
 }
 
+/// Ce que le fournisseur accepte d'un logiciel tiers qui se connecte par mot de passe (IMAP/SMTP).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum PasswordPolicy {
+    /// Le mot de passe du compte.
+    Account,
+    /// Un mot de passe d'application, créé dans le compte chez le fournisseur (iCloud, Yahoo, Fastmail, Gmail).
+    App,
+    /// Aucun mot de passe : Microsoft refuse l'authentification par mot de passe en IMAP/SMTP depuis le
+    /// 16 septembre 2024 (Outlook.com, Microsoft 365), seule la connexion OAuth2 passe.
+    Refused,
+}
+
+impl PasswordPolicy {
+    pub fn of(provider: Provider, oauth: Option<OAuthProvider>) -> Self {
+        match (provider, oauth) {
+            (Provider::Outlook, _) | (_, Some(OAuthProvider::Microsoft)) => Self::Refused,
+            (Provider::Icloud | Provider::Yahoo | Provider::Fastmail | Provider::Gmail, _) => {
+                Self::App
+            }
+            _ => Self::Account,
+        }
+    }
+}
+
 /// Serveurs détectés pour une adresse (voir `mail::autoconfig`).
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, rename = "Detected")]
@@ -231,8 +257,10 @@ pub struct Discovered {
     pub username: String,
     /// Fournisseur OAuth2 à proposer plutôt qu'un mot de passe.
     pub oauth: Option<OAuthProvider>,
-    /// Origine : `builtin`, `autoconfig`, `ispdb`, `mx` ou `guess`.
+    /// Origine : `builtin`, `autoconfig`, `ispdb`, `srv`, `mx` ou `guess`.
     pub source: DiscoverySource,
+    /// Mot de passe accepté (aide du formulaire d'ajout ; `Refused` : ajout par mot de passe refusé).
+    pub password: PasswordPolicy,
 }
 
 fn srv(host: &str, port: u16, security: Security) -> ServerConfig {
@@ -329,6 +357,7 @@ pub fn guess(domain: &str, email: &str) -> Discovered {
         username: email.into(),
         oauth: None,
         source: DiscoverySource::Guess,
+        password: PasswordPolicy::Account,
     }
 }
 

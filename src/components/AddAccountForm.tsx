@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Detected, OAuthProviderId, OAuthStatus, Security, ServerConfig } from "@/lib/api";
 import { isEmail } from "@/lib/compose";
-import { OAUTH_INFO } from "@/lib/providers";
+import { APP_PASSWORD_HELP, OAUTH_INFO } from "@/lib/providers";
 import { useMail } from "@/lib/store";
-import { cn } from "@/lib/utils";
+import { cn, openExternal } from "@/lib/utils";
 import { btnGhost, btnPrimary, inputCls, Spinner } from "./ui/primitives";
 import { t as tr } from "@/lib/i18n";
 
@@ -67,6 +67,9 @@ export function AddAccountForm({ large = false }: { large?: boolean }) {
   const info = provider ? OAUTH_INFO[provider] : null;
   const configured = provider ? status[provider] : false;
   const guessed = detected?.source === "guess";
+  // Fournisseur qui exige un mot de passe d'application (iCloud, Yahoo…) ; Microsoft n'accepte plus aucun mot de passe.
+  const appHelp = detected?.password === "app" ? APP_PASSWORD_HELP[detected.provider] : undefined;
+  const passwordRefused = detected?.password === "refused";
   const field = cn(inputCls, large && "h-10 text-[13.5px]");
   const wide = cn(btnPrimary, large && "h-10 w-full");
 
@@ -162,13 +165,14 @@ export function AddAccountForm({ large = false }: { large?: boolean }) {
                 {configured ? tr("accountForm:signIn", { label: info.label }) : tr("accountForm:saveAndSignIn", { label: info.label })}
               </button>
               <div className="flex flex-wrap gap-2">
-                <button type="button" className={btnGhost} onClick={() => setForcePassword(true)}>{tr("accountForm:appPassword")}</button>
+                {!passwordRefused && <button type="button" className={btnGhost} onClick={() => setForcePassword(true)}>{tr("accountForm:appPassword")}</button>}
                 {configured && (
                   <button type="button" className={btnGhost} disabled={busy} onClick={() => void backend.clearOAuthClient(provider).then(() => setStatus((s) => ({ ...s, [provider]: false })))}>
                     {tr("accountForm:changeClient")}
                   </button>
                 )}
               </div>
+              {passwordRefused && <p className="text-[12px] text-muted">{tr("accountForm:appPasswords.microsoft")}</p>}
             </>
           ) : (
             <>
@@ -178,7 +182,13 @@ export function AddAccountForm({ large = false }: { large?: boolean }) {
                   <ServerRow kind="smtp" label="SMTP" value={smtpSrv} onChange={setSmtpSrv} field={field} />
                 </div>
               )}
-              <input className={field} type="password" autoComplete="off" placeholder={tr("accountForm:passwordOrApp")} value={password} onChange={(e) => setPassword(e.target.value)} />
+              {appHelp && (
+                <p className="text-[12px] leading-relaxed text-muted">
+                  {tr(`accountForm:appPasswords.${detected!.provider}`)}{" "}
+                  <button type="button" className="text-accent hover:underline" onClick={() => void openExternal(appHelp)}>{tr("accountForm:appPasswords.howTo")}</button>
+                </p>
+              )}
+              <input className={field} type="password" autoComplete="off" placeholder={tr(appHelp ? "accountForm:appPassword" : "accountForm:passwordOrApp")} value={password} onChange={(e) => setPassword(e.target.value)} />
               <button className={wide} disabled={busy || detecting || !detected || !password || (guessed && (!imapSrv.host.trim() || !smtpSrv.host.trim() || !Number(imapSrv.port) || !Number(smtpSrv.port)))}>
                 {busy && <Spinner />}
                 {large ? tr("accountForm:connect") : tr("settings:add")}

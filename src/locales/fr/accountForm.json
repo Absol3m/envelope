@@ -28,5 +28,13 @@
   "jmapHint": "Fastmail : un jeton d'API plutôt que le mot de passe. Autres serveurs : le mot de passe du compte ou un mot de passe d'application.",
   "passwordOrToken": "Mot de passe ou jeton d'API",
   "useJmap": "Utiliser JMAP plutôt qu'IMAP",
-  "useImap": "Utiliser IMAP et SMTP"
+  "useImap": "Utiliser IMAP et SMTP",
+  "appPasswords": {
+    "howTo": "Comment en créer un",
+    "icloud": "iCloud demande aux autres applications de messagerie un mot de passe pour app (double authentification requise) : créez-en un dans votre compte Apple, rubrique Connexion et sécurité, puis collez-le ci-dessous.",
+    "gmail": "Sans « Se connecter avec Google », Gmail n'accepte qu'un mot de passe d'application, proposé une fois la validation en deux étapes activée : créez-en un dans votre compte Google, puis collez-le ci-dessous.",
+    "yahoo": "Yahoo demande aux autres applications de messagerie un mot de passe d'application : créez-en un dans Sécurité du compte, puis collez-le ci-dessous.",
+    "fastmail": "Fastmail demande aux autres applications de messagerie un mot de passe d'application (absent de l'offre Basic) : Réglages › Confidentialité et sécurité › Gérer les mots de passe d'application, puis collez-le ci-dessous.",
+    "microsoft": "Microsoft n'accepte plus de mot de passe, même d'application, pour les autres applications de messagerie (depuis septembre 2024) : connectez-vous avec Microsoft."
+  }
 }

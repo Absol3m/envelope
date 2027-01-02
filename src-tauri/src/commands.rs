@@ -181,6 +181,12 @@ pub async fn add_account(state: State<'_, AppState>, input: NewAccount) -> Resul
         return Ok(created);
     }
     let found = autoconfig::detect(&email).await?;
+    if found.password == account::PasswordPolicy::Refused {
+        return Err(AppError::Invalid(msg!(
+            "account.password_refused",
+            "this provider no longer accepts passwords from mail apps: sign in with its account instead"
+        )));
+    }
     let imap = input.imap.unwrap_or(found.imap);
     let smtp = input.smtp.unwrap_or(found.smtp);
     let username = input

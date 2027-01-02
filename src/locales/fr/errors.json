@@ -309,7 +309,8 @@
       "organizer": "{{email}} n’est pas l’une de vos adresses",
       "organizer_gone": "Le compte de l’organisateur n’existe plus",
       "not_ics": "Cette adresse ne sert pas d'agenda."
-    }
+    },
+    "account.password_refused": "Ce fournisseur n'accepte plus de mot de passe des applications de messagerie : connectez-vous avec son compte."
   },
   "load": "Chargement impossible",
   "action": "Action impossible",

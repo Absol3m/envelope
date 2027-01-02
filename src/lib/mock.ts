@@ -8,7 +8,7 @@ import { addDays, dayOf, nowIn, wallAt } from "./days";
 import { demoAddInvite, demoCalendar } from "./mockCalendar";
 import { demoCardAddresses, demoContacts } from "./mockContacts";
 import { demoSyncAccounts } from "./mockSyncAccounts";
-import type { Account, Backend, Invite, ReminderKind, Rule, Detected, DiskEncryption, LockStatus, OutgoingMessage, Template, DetailAttachment, DetailMessage, FolderRow, McpInfo, PgpAcceptanceInfo, PgpKeyInfo, PgpSigningInfo, ShareKind, ShareService, SmimeCertInfo, ThreadDetail, ThreadQuery, ThreadSummary } from "./api";
+import type { Account, Backend, Invite, ReminderKind, Rule, Detected, DiskEncryption, Provider, LockStatus, OutgoingMessage, Template, DetailAttachment, DetailMessage, FolderRow, McpInfo, PgpAcceptanceInfo, PgpKeyInfo, PgpSigningInfo, ShareKind, ShareService, SmimeCertInfo, ThreadDetail, ThreadQuery, ThreadSummary } from "./api";
 import { delay } from "./mockDelay";
 
 /* Boîte de démonstration : données crédibles, en mémoire. Sert à présenter l'interface sans
@@ -416,10 +416,12 @@ export const demoBackend: Backend = {
     const domain = email.split("@")[1]?.toLowerCase() ?? "";
     const tls = (host: string, port: number) => ({ host, port, security: "tls" as const });
     const oauth = domain === "gmail.com" ? ("google" as const) : domain === "outlook.com" ? ("microsoft" as const) : null;
+    // Fournisseurs à mot de passe d'application : l'aide du formulaire d'ajout s'y voit aussi en démo.
+    const known = ({ "icloud.com": "icloud", "yahoo.com": "yahoo", "fastmail.com": "fastmail" } as Record<string, Provider>)[domain];
     return delay<Detected>(
       oauth
-        ? { provider: oauth === "google" ? "gmail" : "outlook", imap: tls(`imap.${domain}`, 993), smtp: tls(`smtp.${domain}`, 465), username: email, oauth, source: "builtin" }
-        : { provider: "imap", imap: tls(`imap.${domain}`, 993), smtp: tls(`smtp.${domain}`, 465), username: email, oauth: null, source: "guess" },
+        ? { provider: oauth === "google" ? "gmail" : "outlook", imap: tls(`imap.${domain}`, 993), smtp: tls(`smtp.${domain}`, 465), username: email, oauth, source: "builtin", password: oauth === "google" ? "app" : "refused" }
+        : { provider: known ?? "imap", imap: tls(`imap.${domain}`, 993), smtp: tls(`smtp.${domain}`, 465), username: email, oauth: null, source: known ? "builtin" : "guess", password: known ? "app" : "account" },
       150,
     );
   },

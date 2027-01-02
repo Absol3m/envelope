@@ -28,5 +28,13 @@
   "jmapHint": "Fastmail: use an API token instead of the password. Other servers: the account password or an app password.",
   "passwordOrToken": "Password or API token",
   "useJmap": "Use JMAP instead of IMAP",
-  "useImap": "Use IMAP and SMTP"
+  "useImap": "Use IMAP and SMTP",
+  "appPasswords": {
+    "howTo": "How to create one",
+    "icloud": "iCloud asks other mail apps for an app-specific password (two-factor authentication required): create one in your Apple Account, under Sign-In and Security, then paste it below.",
+    "gmail": "Without “Sign in with Google”, Gmail only accepts an app password, available once 2-Step Verification is on: create one in your Google Account, then paste it below.",
+    "yahoo": "Yahoo asks other mail apps for an app password: create one under Account Security, then paste it below.",
+    "fastmail": "Fastmail asks other mail apps for an app password (not available on the Basic plan): Settings › Privacy & Security › Manage app passwords, then paste it below.",
+    "microsoft": "Microsoft no longer accepts passwords, not even app passwords, for other mail apps (since September 2024): sign in with Microsoft."
+  }
 }

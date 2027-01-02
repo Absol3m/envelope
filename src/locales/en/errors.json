@@ -309,7 +309,8 @@
       "organizer": "{{email}} isn't one of your addresses",
       "organizer_gone": "The organizer's account no longer exists",
       "not_ics": "This address doesn't serve a calendar."
-    }
+    },
+    "account.password_refused": "This provider no longer accepts passwords from mail apps: sign in with its account instead."
   },
   "load": "Couldn't load",
   "action": "Action failed",
